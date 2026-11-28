@@ -38,8 +38,6 @@ jobs:
 
       - name: Check Pricing Engine syntax
         run: |
-          node --check services/pricing/errors.js
-          node --check services/pricing/moneyCalculator.js
-          node --check services/pricing/basePriceCalculator.js
-          node --check services/pricing/durationCalculator.js
-          node --check services/pricing/tierDiscountCalculator.js
+          for file in services/pricing/*.js; do
+            node --check "$file"
+          done
