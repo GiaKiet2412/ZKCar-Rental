@@ -1,5 +1,6 @@
 import { PRICING_ERROR_CODES, PricingDomainError } from './errors.js';
 import { normalizeDiscountTiers } from './tierDiscountCalculator.js';
+import { DEFAULT_BILLING_INCREMENT_MINUTES } from './durationCalculator.js';
 
 export const PRICING_POLICY_TYPES = Object.freeze({
   MARGINAL_DISCOUNT: 'MARGINAL_DISCOUNT',
@@ -28,8 +29,8 @@ export function validatePricingPolicy(policy) {
   if (!Object.values(PRICING_CALCULATION_MODES).includes(calculationMode)) {
     throw new PricingDomainError(PRICING_ERROR_CODES.UNSUPPORTED_CALCULATION_MODE, 'Calculation mode must be PER_BOOKING or CUMULATIVE.');
   }
-  if (!Number.isSafeInteger(billingIncrementMinutes) || billingIncrementMinutes <= 0) {
-    throw policyError('billingIncrementMinutes must be a positive safe integer.');
+  if (billingIncrementMinutes !== DEFAULT_BILLING_INCREMENT_MINUTES) {
+    throw new PricingDomainError(PRICING_ERROR_CODES.INVALID_BILLING_INCREMENT, `billingIncrementMinutes must be ${DEFAULT_BILLING_INCREMENT_MINUTES} for this pricing engine version.`);
   }
 
   const normalizedTiers = normalizeDiscountTiers(tiers);

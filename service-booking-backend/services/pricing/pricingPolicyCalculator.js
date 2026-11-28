@@ -2,7 +2,7 @@ import { PRICING_ERROR_CODES, PricingDomainError } from './errors.js';
 import { calculateBlockPrice } from './basePriceCalculator.js';
 import { calculateBillableBlocks, calculatePlannedDurationMinutes } from './durationCalculator.js';
 import { calculateMarginalDiscount } from './tierDiscountCalculator.js';
-import { toMoneyBigInt, toSafeIntegerNumber } from './moneyCalculator.js';
+import { toSafeIntegerNumber } from './moneyCalculator.js';
 import { allocateBlockRange } from './blockRangeAllocator.js';
 import { PRICING_CALCULATION_MODES, validatePricingPolicy } from './policyValidator.js';
 

@@ -25,7 +25,8 @@ test('rejects non-object and missing/unsupported required fields', () => {
   code(() => validatePricingPolicy(null), PRICING_ERROR_CODES.INVALID_POLICY_CONFIGURATION);
   code(() => validatePricingPolicy({ ...valid(), policyType: 'DYNAMIC' }), PRICING_ERROR_CODES.UNSUPPORTED_POLICY_TYPE);
   code(() => validatePricingPolicy({ ...valid(), calculationMode: 'RETROACTIVE' }), PRICING_ERROR_CODES.UNSUPPORTED_CALCULATION_MODE);
-  code(() => validatePricingPolicy({ ...valid(), billingIncrementMinutes: 0 }), PRICING_ERROR_CODES.INVALID_POLICY_CONFIGURATION);
+  code(() => validatePricingPolicy({ ...valid(), billingIncrementMinutes: 0 }), PRICING_ERROR_CODES.INVALID_BILLING_INCREMENT);
+  code(() => validatePricingPolicy({ ...valid(), billingIncrementMinutes: 60 }), PRICING_ERROR_CODES.INVALID_BILLING_INCREMENT);
   code(() => validatePricingPolicy({ ...valid(), tiers: undefined }), PRICING_ERROR_CODES.INVALID_TIER_CONFIGURATION);
 });
 
