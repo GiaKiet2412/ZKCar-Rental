@@ -125,7 +125,7 @@ test('detects subtotal, tier amount and final amount overflow', () => {
     PRICING_ERROR_CODES.AMOUNT_OVERFLOW,
   );
   assertCode(
-    () => calculateMarginalDiscount({ billableBlocks: 1, blockPriceVnd: Number.MAX_SAFE_INTEGER, tiers: fixtureTiers }),
+    () => calculateMarginalDiscount({ billableBlocks: 2, blockPriceVnd: Number.MAX_SAFE_INTEGER, tiers: fixtureTiers }),
     PRICING_ERROR_CODES.AMOUNT_OVERFLOW,
   );
 });
