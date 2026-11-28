@@ -139,6 +139,46 @@ test('minimum billing uplift is charged but excluded from discount allocation an
   assert.equal(result.tiers.reduce((sum, tier) => sum + tier.amountAfterDiscountVnd, 0) + result.minimumBillableUpliftSubtotalVnd, result.finalAmountVnd);
 });
 
+test('minimum billing uplift is not discounted or counted as progression in a positive discount tier', () => {
+  const upliftPolicy = policy('CUMULATIVE', { minBillableBlocks: 12 });
+  const result = calculatePricingPolicy({
+    ...input(5 * 60 * 60 * 1000, { policy: upliftPolicy }),
+    discountProgressBlocks: 0,
+  });
+
+  // Ten actual blocks reach the positive 10% tier (blocks 9-10); two uplift
+  // blocks are charged but must not be allocated into that tier.
+  assert.equal(result.actualBillableBlocks, 10);
+  assert.equal(result.chargeableBlocks, 12);
+  assert.equal(result.progressBlockCount, 10);
+  assert.equal(result.discountedBlockCount, 10);
+  assert.equal(result.minimumBillableUpliftBlocks, 2);
+  assert.equal(result.allocatedStartBlock, 1);
+  assert.equal(result.allocatedEndBlock, 10);
+
+  assert.equal(result.subtotalVnd, 600_000);
+  assert.equal(result.discountEligibleSubtotalVnd, 100_000);
+  assert.equal(result.minimumBillableUpliftSubtotalVnd, 100_000);
+  assert.equal(result.discountAmountVnd, 10_000);
+  assert.equal(result.finalAmountVnd, 590_000);
+
+  assert.deepEqual(
+    result.tiers.map(tier => [tier.startBlock, tier.endBlock, tier.blockCount, tier.discountAmountVnd]),
+    [[1, 8, 8, 0], [9, 10, 2, 10_000]],
+  );
+  assert.equal(
+    result.tiers.reduce((sum, tier) => sum + tier.subtotalVnd, 0)
+      + result.minimumBillableUpliftSubtotalVnd,
+    result.subtotalVnd,
+  );
+  assert.equal(
+    result.tiers.reduce((sum, tier) => sum + tier.amountAfterDiscountVnd, 0)
+      + result.minimumBillableUpliftSubtotalVnd,
+    result.finalAmountVnd,
+  );
+  assert.equal(result.finalAmountVnd, result.subtotalVnd - result.discountAmountVnd);
+});
+
 test('CUMULATIVE progression across incremental calculations advances only by actual blocks', () => {
   const cumulativePolicy = policy('CUMULATIVE', { minBillableBlocks: 3 });
   const first = calculatePricingPolicy({ ...input(10 * 60 * 1000, { policy: cumulativePolicy }), discountProgressBlocks: 0 });

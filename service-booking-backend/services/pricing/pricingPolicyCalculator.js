@@ -12,6 +12,17 @@ import { PRICING_CALCULATION_MODES, validatePricingPolicy } from './policyValida
  * Minimum-billing uplift contributes to the chargeable subtotal only: uplift
  * blocks are not allocated to discount tiers and do not advance progression.
  *
+ * Output block-count semantics:
+ * - actualBillableBlocks: blocks derived from elapsed rental duration.
+ * - chargeableBlocks: max(actualBillableBlocks, configured minBillableBlocks);
+ *   this count drives subtotalVnd, including any minimum-billing uplift.
+ * - progressBlockCount: current actualBillableBlocks; only this count advances
+ *   CUMULATIVE progression within the same Booking.
+ * - discountedBlockCount: actual billable blocks allocated across discount
+ *   tiers. It can include blocks in a 0% tier, so it does not mean the number
+ *   of blocks that necessarily produce a positive discount amount. Minimum-
+ *   billing uplift blocks are excluded from this allocation.
+ *
  * The caller supplies progression state; this stateless core never reads
  * Booking history. A full-Booking recalculation must therefore use offset 0.
  */
