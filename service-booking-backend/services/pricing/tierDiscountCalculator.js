@@ -11,7 +11,9 @@ export function normalizeDiscountTiers(tiers) {
     throw tierConfigurationError('At least one discount tier is required.');
   }
 
-  const normalized = tiers.map((tier, index) => {
+  // Array.from visits sparse slots as undefined, so holes are rejected rather
+  // than silently skipped by Array.prototype.map().
+  const normalized = Array.from(tiers, (tier, index) => {
     if (!tier || typeof tier !== 'object' || Array.isArray(tier)) {
       throw tierConfigurationError(`Tier at index ${index} must be an object.`);
     }
@@ -91,7 +93,15 @@ export function allocateBlocksToTiers(billableBlocks, tiers) {
  * Calculate a marginal discount. Each tier's aggregate subtotal is discounted
  * independently, with one exact rational Half-Up rounding operation per tier.
  */
-export function calculateMarginalDiscount({ billableBlocks, blockPriceVnd, tiers }) {
+export function calculateMarginalDiscount(input) {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new PricingDomainError(
+      PRICING_ERROR_CODES.INVALID_PRICING_INPUT,
+      'Pricing input must be an object containing billableBlocks, blockPriceVnd and tiers.',
+    );
+  }
+
+  const { billableBlocks, blockPriceVnd, tiers } = input;
   const blockPrice = toMoneyBigInt(blockPriceVnd, {
     code: PRICING_ERROR_CODES.INVALID_BASE_PRICE,
     label: 'Block price',

@@ -1,0 +1,45 @@
+name: Pricing Engine Tests
+
+on:
+  push:
+    branches:
+      - main
+      - fix/price-001-pr2-remediation
+    paths:
+      - "service-booking-backend/services/pricing/**"
+      - ".github/workflows/pricing-engine-tests.yml"
+  pull_request:
+    paths:
+      - "service-booking-backend/services/pricing/**"
+      - ".github/workflows/pricing-engine-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pricing-engine:
+    name: Pricing Engine unit tests and syntax checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: service-booking-backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run Pricing Engine tests
+        run: node --test services/pricing/__tests__/*.test.js
+
+      - name: Check Pricing Engine syntax
+        run: |
+          node --check services/pricing/errors.js
+          node --check services/pricing/moneyCalculator.js
+          node --check services/pricing/basePriceCalculator.js
+          node --check services/pricing/durationCalculator.js
+          node --check services/pricing/tierDiscountCalculator.js

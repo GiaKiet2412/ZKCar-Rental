@@ -5,7 +5,7 @@ import {
   calculateMarginalDiscount,
   normalizeDiscountTiers,
 } from '../tierDiscountCalculator.js';
-import { PRICING_ERROR_CODES } from '../errors.js';
+import { PRICING_ERROR_CODES, PricingDomainError } from '../errors.js';
 
 const fixtureTiers = [
   { startBlock: 1, endBlock: 2, discountRateNumerator: 0, discountRateDenominator: 100 },
@@ -14,7 +14,7 @@ const fixtureTiers = [
 ];
 
 function assertCode(fn, code) {
-  assert.throws(fn, (error) => error.code === code);
+  assert.throws(fn, (error) => error instanceof PricingDomainError && error.code === code);
 }
 
 test('allocates all blocks exactly once across tier boundaries', () => {
@@ -128,6 +128,148 @@ test('detects subtotal, tier amount and final amount overflow', () => {
     () => calculateMarginalDiscount({ billableBlocks: 2, blockPriceVnd: Number.MAX_SAFE_INTEGER, tiers: fixtureTiers }),
     PRICING_ERROR_CODES.AMOUNT_OVERFLOW,
   );
+});
+
+test('rejects sparse, undefined and empty tier arrays with a domain error', () => {
+  for (const tiers of [new Array(1), [,], [undefined], []]) {
+    assertCode(() => normalizeDiscountTiers(tiers), PRICING_ERROR_CODES.INVALID_TIER_CONFIGURATION);
+  }
+});
+
+test('rejects invalid top-level calculator arguments before destructuring', () => {
+  for (const input of [null, undefined, [], 'invalid']) {
+    assertCode(() => calculateMarginalDiscount(input), PRICING_ERROR_CODES.INVALID_PRICING_INPUT);
+  }
+});
+
+test('accepts safe-integer boundary amounts and rejects unsafe block prices', () => {
+  const noDiscount = [{ startBlock: 1, endBlock: null, discountRateNumerator: 0, discountRateDenominator: 1 }];
+  const fullDiscount = [{ startBlock: 1, endBlock: null, discountRateNumerator: 1, discountRateDenominator: 1 }];
+
+  const maximumNet = calculateMarginalDiscount({
+    billableBlocks: 1, blockPriceVnd: Number.MAX_SAFE_INTEGER, tiers: noDiscount,
+  });
+  assert.equal(maximumNet.subtotalVnd, Number.MAX_SAFE_INTEGER);
+  assert.equal(maximumNet.finalAmountVnd, Number.MAX_SAFE_INTEGER);
+
+  const maximumDiscount = calculateMarginalDiscount({
+    billableBlocks: 1, blockPriceVnd: Number.MAX_SAFE_INTEGER, tiers: fullDiscount,
+  });
+  assert.equal(maximumDiscount.discountAmountVnd, Number.MAX_SAFE_INTEGER);
+  assert.equal(maximumDiscount.finalAmountVnd, 0);
+
+  assertCode(
+    () => calculateMarginalDiscount({
+      billableBlocks: 1, blockPriceVnd: Number.MAX_SAFE_INTEGER + 1, tiers: noDiscount,
+    }),
+    PRICING_ERROR_CODES.INVALID_BASE_PRICE,
+  );
+});
+
+test('detects overflow within one tier and across otherwise-safe tier subtotals', () => {
+  const noDiscount = [
+    { startBlock: 1, endBlock: null, discountRateNumerator: 0, discountRateDenominator: 1 },
+  ];
+  assertCode(
+    () => calculateMarginalDiscount({
+      billableBlocks: 2, blockPriceVnd: Number.MAX_SAFE_INTEGER, tiers: noDiscount,
+    }),
+    PRICING_ERROR_CODES.AMOUNT_OVERFLOW,
+  );
+
+  const splitTiers = [
+    { startBlock: 1, endBlock: 1, discountRateNumerator: 0, discountRateDenominator: 1 },
+    { startBlock: 2, endBlock: null, discountRateNumerator: 0, discountRateDenominator: 1 },
+  ];
+  assertCode(
+    () => calculateMarginalDiscount({
+      billableBlocks: 2, blockPriceVnd: 4_503_599_627_370_496, tiers: splitTiers,
+    }),
+    PRICING_ERROR_CODES.AMOUNT_OVERFLOW,
+  );
+});
+
+test('uses exact rational Half-Up below, at and above one half', () => {
+  const resultForRate = (numerator, denominator) => calculateMarginalDiscount({
+    billableBlocks: 1,
+    blockPriceVnd: 1,
+    tiers: [{ startBlock: 1, endBlock: null, discountRateNumerator: numerator, discountRateDenominator: denominator }],
+  });
+
+  assert.equal(resultForRate(1, 3).discountAmountVnd, 0, 'one third is below one half');
+  assert.equal(resultForRate(1, 2).discountAmountVnd, 1, 'one half rounds upward');
+  assert.equal(resultForRate(2, 3).discountAmountVnd, 1, 'two thirds is above one half');
+});
+
+test('covers 0%, 50%, 46.67%, 66.67% and 100% rational discount rates', () => {
+  const cases = [
+    [0, 1, 0],
+    [1, 2, 2],
+    [4667, 10_000, 1],
+    [6667, 10_000, 2],
+    [1, 1, 3],
+  ];
+
+  for (const [numerator, denominator, expectedDiscount] of cases) {
+    const result = calculateMarginalDiscount({
+      billableBlocks: 1,
+      blockPriceVnd: 3,
+      tiers: [{ startBlock: 1, endBlock: null, discountRateNumerator: numerator, discountRateDenominator: denominator }],
+    });
+    assert.equal(result.discountAmountVnd, expectedDiscount);
+  }
+});
+
+test('final amount is monotonic when adding blocks within a single tier', () => {
+  const tiers = [{ startBlock: 1, endBlock: null, discountRateNumerator: 6667, discountRateDenominator: 10_000 }];
+
+  for (const blockPriceVnd of [1, 2, 17, 100]) {
+    let previousAmount = -1;
+    for (let blocks = 1; blocks <= 20; blocks += 1) {
+      const result = calculateMarginalDiscount({ billableBlocks: blocks, blockPriceVnd, tiers });
+      assert.ok(result.finalAmountVnd >= previousAmount);
+      previousAmount = result.finalAmountVnd;
+    }
+  }
+});
+
+test('final amount is monotonic at tier transitions without retroactive repricing', () => {
+  const policies = [
+    [
+      { startBlock: 1, endBlock: 2, discountRateNumerator: 1, discountRateDenominator: 1 },
+      { startBlock: 3, endBlock: null, discountRateNumerator: 0, discountRateDenominator: 1 },
+    ],
+    [
+      { startBlock: 1, endBlock: 2, discountRateNumerator: 0, discountRateDenominator: 1 },
+      { startBlock: 3, endBlock: null, discountRateNumerator: 1, discountRateDenominator: 1 },
+    ],
+  ];
+
+  for (const tiers of policies) {
+    let previousAmount = -1;
+    for (let blocks = 1; blocks <= 6; blocks += 1) {
+      const result = calculateMarginalDiscount({ billableBlocks: blocks, blockPriceVnd: 7, tiers });
+      assert.ok(result.finalAmountVnd >= previousAmount, `amount decreased at ${blocks} blocks`);
+      previousAmount = result.finalAmountVnd;
+    }
+  }
+});
+
+test('monetary invariants reconcile every active tier and aggregate', () => {
+  const result = calculateMarginalDiscount({ billableBlocks: 9, blockPriceVnd: 37, tiers: fixtureTiers });
+  const allocatedBlocks = result.tiers.reduce((sum, tier) => sum + tier.blockCount, 0);
+  const tierSubtotals = result.tiers.reduce((sum, tier) => sum + tier.subtotalVnd, 0);
+  const tierDiscounts = result.tiers.reduce((sum, tier) => sum + tier.discountAmountVnd, 0);
+  const tierNets = result.tiers.reduce((sum, tier) => sum + tier.amountAfterDiscountVnd, 0);
+
+  assert.equal(allocatedBlocks, result.billableBlocks);
+  assert.equal(tierSubtotals, result.billableBlocks * result.blockPriceVnd);
+  assert.equal(result.subtotalVnd, tierSubtotals);
+  assert.equal(result.discountAmountVnd, tierDiscounts);
+  assert.equal(result.finalAmountVnd, result.subtotalVnd - result.discountAmountVnd);
+  assert.equal(tierNets, result.finalAmountVnd);
+  assert.ok(result.discountAmountVnd <= result.subtotalVnd);
+  assert.ok(result.finalAmountVnd >= 0);
 });
 
 test('mathematical invariants hold across a deterministic input matrix', () => {
