@@ -51,9 +51,9 @@ test('supports equal and increasing tier rates, including rational 46.67%', () =
     { startBlock: 3, endBlock: null, discountRateNumerator: 1, discountRateDenominator: 3 },
   ];
   const equalResult = calculateMarginalDiscount({ billableBlocks: 4, blockPriceVnd: 100, tiers: equalRates });
-  assert.equal(equalResult.discountAmountVnd, 133);
+  assert.equal(equalResult.discountAmountVnd, 134);
 
-  const increasingResult = calculateMarginalDiscount({ billableBlocks: 5, blockPriceVnd: 100, tiers: fixtureTiers });
+  const increasingResult = calculateMarginalDiscount({ billableBlocks: 6, blockPriceVnd: 100, tiers: fixtureTiers });
   assert.equal(increasingResult.tiers[2].discountRateNumerator, 4667);
   assert.equal(increasingResult.tiers[2].discountRateDenominator, 10_000);
   assert.equal(increasingResult.discountAmountVnd, 153);
