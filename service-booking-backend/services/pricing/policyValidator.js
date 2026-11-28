@@ -14,13 +14,14 @@ export const PRICING_CALCULATION_MODES = Object.freeze({
  * Validate a generic marginal-discount policy. Discount rates and tier ranges
  * are policy data; no production rates or boundaries are supplied here.
  *
- * Optional maxDiscountAmountVnd is an absolute VND ceiling on the aggregate
- * discount for this calculation (not a percentage or a cumulative lifetime cap).
+ * maxDiscountAmountVnd is an absolute VND ceiling on the aggregate discount
+ * for this calculation (not a persistent or cross-calculation cap).
  */
 export function validatePricingPolicy(policy) {
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
     throw policyError('Pricing policy must be an object.');
   }
+  assertAllowedKeys(policy, ['policyType', 'calculationMode', 'billingIncrementMinutes', 'tiers', 'constraints'], 'policy');
 
   const { policyType, calculationMode, billingIncrementMinutes, tiers } = policy;
   if (policyType !== PRICING_POLICY_TYPES.MARGINAL_DISCOUNT) {
@@ -33,11 +34,19 @@ export function validatePricingPolicy(policy) {
     throw new PricingDomainError(PRICING_ERROR_CODES.INVALID_BILLING_INCREMENT, `billingIncrementMinutes must be ${DEFAULT_BILLING_INCREMENT_MINUTES} for this pricing engine version.`);
   }
 
+  if (Array.isArray(tiers)) {
+    tiers.forEach((tier, index) => {
+      if (tier && typeof tier === 'object' && !Array.isArray(tier)) {
+        assertAllowedKeys(tier, ['startBlock', 'endBlock', 'discountRateNumerator', 'discountRateDenominator'], `tiers[${index}]`);
+      }
+    });
+  }
   const normalizedTiers = normalizeDiscountTiers(tiers);
   const constraints = policy.constraints === undefined ? {} : policy.constraints;
   if (!constraints || typeof constraints !== 'object' || Array.isArray(constraints)) {
     throw policyError('constraints must be an object when provided.');
   }
+  assertAllowedKeys(constraints, ['minElapsedDurationMinutes', 'minBillableBlocks', 'maxElapsedDurationMinutes', 'maxDiscountAmountVnd'], 'constraints');
 
   const {
     minElapsedDurationMinutes,
@@ -70,6 +79,14 @@ export function validatePricingPolicy(policy) {
     tiers: normalizedTiers,
     constraints: { ...constraints },
   };
+}
+
+function assertAllowedKeys(value, allowedKeys, label) {
+  for (const key of Object.keys(value)) {
+    if (!allowedKeys.includes(key)) {
+      throw policyError(`Unsupported ${label} field: ${key}.`);
+    }
+  }
 }
 
 function policyError(message) {

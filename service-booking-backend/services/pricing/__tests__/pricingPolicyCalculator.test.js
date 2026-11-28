@@ -98,3 +98,98 @@ test('rejects unsafe price and invalid timestamps', () => {
   assert.throws(()=>calculatePricingPolicy({...input(60*60*1000),pricePerHourVnd:Number.MAX_SAFE_INTEGER+1}), error=>error.code===PRICING_ERROR_CODES.INVALID_BASE_PRICE);
   assert.throws(()=>calculatePricingPolicy({...input(60*60*1000),pickupTimestamp:'1970-01-01'}), error=>error.code===PRICING_ERROR_CODES.INVALID_TIMESTAMP);
 });
+
+
+test('cumulative minimum-block progression is explicitly chargeable-block based', () => {
+  const cases = [
+    { minutes: 10, minimum: 1, actual: 1, chargeable: 1 },
+    { minutes: 60, minimum: 2, actual: 2, chargeable: 2 },
+    { minutes: 60, minimum: 3, actual: 2, chargeable: 3 },
+    { minutes: 120, minimum: 3, actual: 4, chargeable: 4 },
+  ];
+  for (const item of cases) {
+    const cumulativePolicy = policy('CUMULATIVE', { minBillableBlocks: item.minimum });
+    const result = calculatePricingPolicy({
+      ...input(item.minutes * 60 * 1000, { policy: cumulativePolicy }),
+      discountProgressBlocks: 0,
+    });
+    assert.equal(result.actualBillableBlocks, item.actual);
+    assert.equal(result.chargeableBlocks, item.chargeable);
+    assert.equal(result.progressBlockCount, item.chargeable);
+    assert.equal(result.allocatedStartBlock, 1);
+    assert.equal(result.allocatedEndBlock, item.chargeable);
+  }
+});
+
+test('successive cumulative calculations advance by prior chargeable blocks without double counting', () => {
+  const cumulativePolicy = policy('CUMULATIVE', { minBillableBlocks: 3 });
+  const first = calculatePricingPolicy({ ...input(10 * 60 * 1000, { policy: cumulativePolicy }), discountProgressBlocks: 0 });
+  const second = calculatePricingPolicy({ ...input(60 * 60 * 1000, { policy: cumulativePolicy }), discountProgressBlocks: first.progressBlockCount });
+  const third = calculatePricingPolicy({
+    ...input(2 * 60 * 60 * 1000, { policy: cumulativePolicy }),
+    discountProgressBlocks: first.progressBlockCount + second.progressBlockCount,
+  });
+  assert.deepEqual(
+    [first.allocatedStartBlock, first.allocatedEndBlock, first.progressBlockCount],
+    [1, 3, 3],
+  );
+  assert.deepEqual(
+    [second.allocatedStartBlock, second.allocatedEndBlock, second.progressBlockCount],
+    [4, 6, 3],
+  );
+  assert.deepEqual(
+    [third.allocatedStartBlock, third.allocatedEndBlock, third.progressBlockCount],
+    [7, 10, 4],
+  );
+});
+
+test('maximum discount cap preserves tier and aggregate monetary invariants across cap positions', () => {
+  const positiveTiers = [
+    { startBlock: 1, endBlock: 8, discountRateNumerator: 1, discountRateDenominator: 10 },
+    { startBlock: 9, endBlock: 16, discountRateNumerator: 1, discountRateDenominator: 5 },
+    { startBlock: 17, endBlock: 24, discountRateNumerator: 3, discountRateDenominator: 10 },
+    { startBlock: 25, endBlock: null, discountRateNumerator: 2, discountRateDenominator: 5 },
+  ];
+  const cases = [
+    { cap: undefined, expected: 60_000, applied: false },
+    { cap: 0, expected: 0, applied: true },
+    { cap: 20_000, expected: 20_000, applied: true },
+    { cap: 40_000, expected: 40_000, applied: true },
+    { cap: 50_000, expected: 50_000, applied: true },
+    { cap: 100_000, expected: 60_000, applied: false },
+  ];
+  for (const item of cases) {
+    const configuredPolicy = {
+      ...policy(),
+      tiers: positiveTiers,
+      ...(item.cap === undefined ? {} : { constraints: { maxDiscountAmountVnd: item.cap } }),
+    };
+    const result = calculatePricingPolicy(input(5 * 60 * 60 * 1000, { policy: configuredPolicy }));
+    assert.equal(result.calculatedDiscountBeforeCapVnd, 60_000);
+    assert.equal(result.discountAmountVnd, item.expected);
+    assert.equal(result.discountCapApplied, item.applied);
+    assert.equal(result.subtotalVnd, 500_000);
+    assert.equal(result.finalAmountVnd, result.subtotalVnd - item.expected);
+    assert.ok(result.discountAmountVnd <= result.calculatedDiscountBeforeCapVnd);
+    assert.ok(result.discountAmountVnd <= result.subtotalVnd);
+    assert.ok(result.finalAmountVnd >= 0);
+    assert.equal(result.tiers.reduce((sum, tier) => sum + tier.discountAmountVnd, 0), item.expected);
+    assert.equal(result.tiers.reduce((sum, tier) => sum + tier.subtotalVnd, 0), result.subtotalVnd);
+    assert.equal(result.tiers.reduce((sum, tier) => sum + tier.amountAfterDiscountVnd, 0), result.finalAmountVnd);
+    for (const tier of result.tiers) assert.ok(tier.discountAmountVnd <= tier.calculatedDiscountVnd);
+  }
+});
+
+test('cap is allocated in global tier order and can cut through the next tier', () => {
+  const positiveTiers = [
+    { startBlock: 1, endBlock: 8, discountRateNumerator: 1, discountRateDenominator: 10 },
+    { startBlock: 9, endBlock: 16, discountRateNumerator: 1, discountRateDenominator: 5 },
+    { startBlock: 17, endBlock: 24, discountRateNumerator: 3, discountRateDenominator: 10 },
+    { startBlock: 25, endBlock: null, discountRateNumerator: 2, discountRateDenominator: 5 },
+  ];
+  const result = calculatePricingPolicy(input(5 * 60 * 60 * 1000, {
+    policy: { ...policy(), tiers: positiveTiers, constraints: { maxDiscountAmountVnd: 50_000 } },
+  }));
+  assert.deepEqual(result.tiers.map(tier => tier.discountAmountVnd), [40_000, 10_000]);
+  assert.deepEqual(result.tiers.map(tier => tier.calculatedDiscountVnd), [40_000, 20_000]);
+});

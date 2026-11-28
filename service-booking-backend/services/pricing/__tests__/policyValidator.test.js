@@ -59,3 +59,9 @@ test('rejects tier overlap, gap, ordering collision and invalid rates', () => {
     ...tiers.slice(1),
   ] }), PRICING_ERROR_CODES.INVALID_DISCOUNT_RATE);
 });
+
+test('rejects unknown policy, tier and constraint fields instead of silently ignoring them', () => {
+  code(() => validatePricingPolicy({ ...valid(), billingIncrementMinute: 30 }), PRICING_ERROR_CODES.INVALID_POLICY_CONFIGURATION);
+  code(() => validatePricingPolicy({ ...valid(), constraints: { minBillableBlock: 3 } }), PRICING_ERROR_CODES.INVALID_POLICY_CONFIGURATION);
+  code(() => validatePricingPolicy({ ...valid(), tiers: [{ ...tiers[0], discountRatePercent: 10 }, ...tiers.slice(1)] }), PRICING_ERROR_CODES.INVALID_POLICY_CONFIGURATION);
+});
