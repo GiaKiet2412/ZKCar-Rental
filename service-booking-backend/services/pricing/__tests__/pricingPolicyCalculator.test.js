@@ -100,28 +100,25 @@ test('rejects unsafe price and invalid timestamps', () => {
 });
 
 
-test('cumulative minimum-block progression is explicitly chargeable-block based', () => {
-  const cases = [
-    { minutes: 10, minimum: 1, actual: 1, chargeable: 1 },
-    { minutes: 60, minimum: 2, actual: 2, chargeable: 2 },
-    { minutes: 60, minimum: 3, actual: 2, chargeable: 3 },
-    { minutes: 120, minimum: 3, actual: 4, chargeable: 4 },
-  ];
-  for (const item of cases) {
-    const cumulativePolicy = policy('CUMULATIVE', { minBillableBlocks: item.minimum });
-    const result = calculatePricingPolicy({
-      ...input(item.minutes * 60 * 1000, { policy: cumulativePolicy }),
-      discountProgressBlocks: 0,
-    });
-    assert.equal(result.actualBillableBlocks, item.actual);
-    assert.equal(result.chargeableBlocks, item.chargeable);
-    assert.equal(result.progressBlockCount, item.chargeable);
-    assert.equal(result.allocatedStartBlock, 1);
-    assert.equal(result.allocatedEndBlock, item.chargeable);
-  }
+test('minimum billing uplift is charged but excluded from discount allocation and progression', () => {
+  const cumulativePolicy = policy('CUMULATIVE', { minBillableBlocks: 3 });
+  const result = calculatePricingPolicy({
+    ...input(10 * 60 * 1000, { policy: cumulativePolicy }),
+    discountProgressBlocks: 0,
+  });
+  assert.equal(result.actualBillableBlocks, 1);
+  assert.equal(result.chargeableBlocks, 3);
+  assert.equal(result.progressBlockCount, 1);
+  assert.equal(result.discountedBlockCount, 1);
+  assert.equal(result.allocatedStartBlock, 1);
+  assert.equal(result.allocatedEndBlock, 1);
+  assert.equal(result.subtotalVnd, 150_000);
+  assert.equal(result.discountEligibleSubtotalVnd, 50_000);
+  assert.equal(result.finalAmountVnd, result.subtotalVnd - result.discountAmountVnd);
+  assert.equal(result.tiers.reduce((sum, tier) => sum + tier.blockCount, 0), 1);
 });
 
-test('successive cumulative calculations advance by prior chargeable blocks without double counting', () => {
+test('CUMULATIVE progression across incremental calculations advances only by actual blocks', () => {
   const cumulativePolicy = policy('CUMULATIVE', { minBillableBlocks: 3 });
   const first = calculatePricingPolicy({ ...input(10 * 60 * 1000, { policy: cumulativePolicy }), discountProgressBlocks: 0 });
   const second = calculatePricingPolicy({ ...input(60 * 60 * 1000, { policy: cumulativePolicy }), discountProgressBlocks: first.progressBlockCount });
@@ -129,18 +126,40 @@ test('successive cumulative calculations advance by prior chargeable blocks with
     ...input(2 * 60 * 60 * 1000, { policy: cumulativePolicy }),
     discountProgressBlocks: first.progressBlockCount + second.progressBlockCount,
   });
-  assert.deepEqual(
-    [first.allocatedStartBlock, first.allocatedEndBlock, first.progressBlockCount],
-    [1, 3, 3],
-  );
-  assert.deepEqual(
-    [second.allocatedStartBlock, second.allocatedEndBlock, second.progressBlockCount],
-    [4, 6, 3],
-  );
-  assert.deepEqual(
-    [third.allocatedStartBlock, third.allocatedEndBlock, third.progressBlockCount],
-    [7, 10, 4],
-  );
+  assert.deepEqual([first.actualBillableBlocks, first.chargeableBlocks, first.progressBlockCount], [1, 3, 1]);
+  assert.deepEqual([first.allocatedStartBlock, first.allocatedEndBlock], [1, 1]);
+  assert.deepEqual([second.actualBillableBlocks, second.chargeableBlocks, second.progressBlockCount], [2, 3, 2]);
+  assert.deepEqual([second.allocatedStartBlock, second.allocatedEndBlock], [2, 3]);
+  assert.deepEqual([third.actualBillableBlocks, third.chargeableBlocks, third.progressBlockCount], [4, 4, 4]);
+  assert.deepEqual([third.allocatedStartBlock, third.allocatedEndBlock], [4, 7]);
+});
+
+test('full Booking recalculation and a new Booking both start progression at zero', () => {
+  const cumulativePolicy = policy('CUMULATIVE', { minBillableBlocks: 3 });
+  const fullBooking = calculatePricingPolicy({
+    ...input(2 * 60 * 60 * 1000, { policy: cumulativePolicy }),
+    discountProgressBlocks: 0,
+  });
+  const newBooking = calculatePricingPolicy({
+    ...input(60 * 60 * 1000, { policy: cumulativePolicy }),
+    discountProgressBlocks: 0,
+  });
+  assert.equal(fullBooking.actualBillableBlocks, 4);
+  assert.equal(fullBooking.progressBlockCount, 4);
+  assert.deepEqual([fullBooking.allocatedStartBlock, fullBooking.allocatedEndBlock], [1, 4]);
+  assert.equal(newBooking.discountProgressBlocks, 0);
+  assert.deepEqual([newBooking.allocatedStartBlock, newBooking.allocatedEndBlock], [1, 2]);
+});
+
+test('CUMULATIVE allocation respects tier boundaries after a non-zero actual offset', () => {
+  const cumulativePolicy = policy('CUMULATIVE');
+  const result = calculatePricingPolicy({
+    ...input(60 * 60 * 1000, { policy: cumulativePolicy }),
+    discountProgressBlocks: 7,
+  });
+  assert.equal(result.progressBlockCount, 2);
+  assert.deepEqual([result.allocatedStartBlock, result.allocatedEndBlock], [8, 9]);
+  assert.deepEqual(result.tiers.map(tier => [tier.startBlock, tier.endBlock, tier.blockCount]), [[8, 8, 1], [9, 9, 1]]);
 });
 
 test('maximum discount cap preserves tier and aggregate monetary invariants across cap positions', () => {
