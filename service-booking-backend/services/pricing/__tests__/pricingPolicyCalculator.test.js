@@ -42,6 +42,23 @@ test('rejects cumulative offsets for PER_BOOKING mode', () => {
   assert.throws(()=>calculatePricingPolicy(input(60*60*1000,{discountProgressBlocks:2})), error=>error.code===PRICING_ERROR_CODES.INVALID_PRICING_INPUT);
 });
 
+test('rejects negative, fractional, unsafe and overflowing progression offsets', () => {
+  const cumulativePolicy = policy('CUMULATIVE');
+  for (const offset of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(
+      () => calculatePricingPolicy({ ...input(30 * 60 * 1000, { policy: cumulativePolicy }), discountProgressBlocks: offset }),
+      error => error.code === PRICING_ERROR_CODES.INVALID_PRICING_INPUT,
+    );
+  }
+  assert.throws(
+    () => calculatePricingPolicy({
+      ...input(30 * 60 * 1000, { policy: cumulativePolicy }),
+      discountProgressBlocks: Number.MAX_SAFE_INTEGER,
+    }),
+    error => error.code === PRICING_ERROR_CODES.AMOUNT_OVERFLOW,
+  );
+});
+
 test('rounds partial billing increments upward and exact increments correctly', () => {
   assert.equal(calculatePricingPolicy(input(30*60*1000)).actualBillableBlocks,1);
   assert.equal(calculatePricingPolicy(input(30*60*1000+1)).actualBillableBlocks,2);
@@ -110,12 +127,16 @@ test('minimum billing uplift is charged but excluded from discount allocation an
   assert.equal(result.chargeableBlocks, 3);
   assert.equal(result.progressBlockCount, 1);
   assert.equal(result.discountedBlockCount, 1);
+  assert.equal(result.minimumBillableUpliftBlocks, 2);
+  assert.equal(result.minimumBillableUpliftSubtotalVnd, 100_000);
   assert.equal(result.allocatedStartBlock, 1);
   assert.equal(result.allocatedEndBlock, 1);
   assert.equal(result.subtotalVnd, 150_000);
   assert.equal(result.discountEligibleSubtotalVnd, 50_000);
   assert.equal(result.finalAmountVnd, result.subtotalVnd - result.discountAmountVnd);
-  assert.equal(result.tiers.reduce((sum, tier) => sum + tier.blockCount, 0), 1);
+  assert.equal(result.tiers.reduce((sum, tier) => sum + tier.blockCount, 0), result.discountedBlockCount);
+  assert.equal(result.tiers.reduce((sum, tier) => sum + tier.subtotalVnd, 0) + result.minimumBillableUpliftSubtotalVnd, result.subtotalVnd);
+  assert.equal(result.tiers.reduce((sum, tier) => sum + tier.amountAfterDiscountVnd, 0) + result.minimumBillableUpliftSubtotalVnd, result.finalAmountVnd);
 });
 
 test('CUMULATIVE progression across incremental calculations advances only by actual blocks', () => {
