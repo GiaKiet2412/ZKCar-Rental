@@ -70,13 +70,13 @@ test('maximum duration compares exact elapsed milliseconds', () => {
 });
 
 test('applies absolute VND maximum discount cap in global block order', () => {
-  const cappedPolicy=policy('PER_BOOKING',{maxDiscountAmountVnd:15_000});
+  const cappedPolicy=policy('PER_BOOKING',{maxDiscountAmountVnd:5_000});
   const result=calculatePricingPolicy({...input(5*60*60*1000),policy:cappedPolicy});
-  assert.equal(result.calculatedDiscountBeforeCapVnd,20_000);
-  assert.equal(result.discountAmountVnd,15_000);
+  assert.equal(result.calculatedDiscountBeforeCapVnd,10_000);
+  assert.equal(result.discountAmountVnd,5_000);
   assert.equal(result.discountCapApplied,true);
-  assert.equal(result.finalAmountVnd,result.subtotalVnd-15_000);
-  assert.equal(result.tiers.reduce((n,t)=>n+t.discountAmountVnd,0),15_000);
+  assert.equal(result.finalAmountVnd,result.subtotalVnd-5_000);
+  assert.equal(result.tiers.reduce((n,t)=>n+t.discountAmountVnd,0),5_000);
 });
 
 test('supports zero discount and a zero discount cap', () => {
