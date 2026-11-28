@@ -157,7 +157,7 @@ test('minimum billing uplift is not discounted or counted as progression in a po
   assert.equal(result.allocatedEndBlock, 10);
 
   assert.equal(result.subtotalVnd, 600_000);
-  assert.equal(result.discountEligibleSubtotalVnd, 100_000);
+  assert.equal(result.discountEligibleSubtotalVnd, 500_000);
   assert.equal(result.minimumBillableUpliftSubtotalVnd, 100_000);
   assert.equal(result.discountAmountVnd, 10_000);
   assert.equal(result.finalAmountVnd, 590_000);
