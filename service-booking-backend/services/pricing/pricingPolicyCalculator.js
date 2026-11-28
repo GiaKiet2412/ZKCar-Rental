@@ -7,13 +7,13 @@ import { allocateBlockRange } from './blockRangeAllocator.js';
 import { PRICING_CALCULATION_MODES, validatePricingPolicy } from './policyValidator.js';
 
 /**
- * Calculate a policy quote. For CUMULATIVE mode the caller supplies
- * discountProgressBlocks, the number of global blocks already consumed before
- * this calculation; the core does not query bookings or persistence.
+ * Calculate a policy quote. CUMULATIVE discountProgressBlocks is the number of
+ * actual billable blocks already consumed earlier in the same Booking.
+ * Minimum-billing uplift contributes to the chargeable subtotal only: uplift
+ * blocks are not allocated to discount tiers and do not advance progression.
  *
- * Minimum billable blocks increase the current calculation's chargeable block
- * count. The returned progressBlockCount reports that chargeable count; callers
- * own the meaning and persistence of cumulative progress.
+ * The caller supplies progression state; this stateless core never reads
+ * Booking history. A full-Booking recalculation must therefore use offset 0.
  */
 export function calculatePricingPolicy(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -50,13 +50,16 @@ export function calculatePricingPolicy(input) {
 
   const discountProgressBlocks = policy.calculationMode === PRICING_CALCULATION_MODES.CUMULATIVE ? suppliedProgress : 0;
   const startBlock = discountProgressBlocks + 1;
-  if (!Number.isSafeInteger(startBlock) || !Number.isSafeInteger(startBlock + chargeableBlocks - 1)) {
+  if (!Number.isSafeInteger(startBlock)
+      || (actualBillableBlocks > 0 && !Number.isSafeInteger(startBlock + actualBillableBlocks - 1))) {
     throw new PricingDomainError(PRICING_ERROR_CODES.AMOUNT_OVERFLOW, 'Cumulative block range exceeds the safe integer range.');
   }
 
-  const allocations = allocateBlockRange(startBlock, chargeableBlocks, policy.tiers);
-  let subtotal = 0n;
+  // Rental charge includes minimum uplift; discount eligibility does not.
+  const subtotal = BigInt(chargeableBlocks) * BigInt(blockPriceVnd);
+  const allocations = allocateBlockRange(startBlock, actualBillableBlocks, policy.tiers);
   let discount = 0n;
+  let discountEligibleSubtotal = 0n;
   const tierBreakdown = [];
 
   for (const allocation of allocations) {
@@ -72,7 +75,7 @@ export function calculatePricingPolicy(input) {
     });
     const tierSubtotal = BigInt(tierResult.subtotalVnd);
     const tierDiscount = BigInt(tierResult.discountAmountVnd);
-    subtotal += tierSubtotal;
+    discountEligibleSubtotal += tierSubtotal;
     discount += tierDiscount;
     tierBreakdown.push({
       startBlock: allocation.startBlock,
@@ -113,11 +116,13 @@ export function calculatePricingPolicy(input) {
     chargeableBlocks,
     discountProgressBlocks,
     allocatedStartBlock: startBlock,
-    allocatedEndBlock: startBlock + chargeableBlocks - 1,
-    progressBlockCount: chargeableBlocks,
+    allocatedEndBlock: startBlock + actualBillableBlocks - 1,
+    progressBlockCount: actualBillableBlocks,
+    discountedBlockCount: allocations.reduce((sum, allocation) => sum + allocation.blockCount, 0),
     pricePerHourVnd,
     blockPriceVnd,
     subtotalVnd: toSafeIntegerNumber(subtotal),
+    discountEligibleSubtotalVnd: toSafeIntegerNumber(discountEligibleSubtotal),
     calculatedDiscountBeforeCapVnd: toSafeIntegerNumber(uncappedDiscount),
     discountCapApplied: discount !== uncappedDiscount,
     discountAmountVnd: toSafeIntegerNumber(discount),
