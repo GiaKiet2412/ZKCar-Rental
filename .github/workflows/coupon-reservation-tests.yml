@@ -1,6 +1,18 @@
 name: Coupon Reservation Integration Tests
 
 on:
+  push:
+    branches:
+      - feature/price-005-coupon-reservation
+    paths:
+      - "service-booking-backend/controllers/bookingController.js"
+      - "service-booking-backend/controllers/paymentController.js"
+      - "service-booking-backend/models/CouponReservation.js"
+      - "service-booking-backend/services/couponReservationService.js"
+      - "service-booking-backend/services/coupon/**"
+      - "service-booking-backend/package.json"
+      - "service-booking-backend/package-lock.json"
+      - ".github/workflows/coupon-reservation-tests.yml"
   pull_request:
     paths:
       - "service-booking-backend/controllers/bookingController.js"
