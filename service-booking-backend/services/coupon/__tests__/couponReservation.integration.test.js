@@ -8,6 +8,10 @@ import { runCouponTransaction, reserveCouponForBooking, redeemCouponForBooking, 
 
 const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
 test('coupon reservation integration (MongoDB Replica Set)', { skip: !uri }, async (t) => {
+  const databaseName = new URL(uri).pathname.replace(/^\\/+/, '');
+  if (!/test/i.test(databaseName)) {
+    throw new Error('MONGODB_REPLICA_SET_TEST_URI must target a dedicated database whose name contains "test".');
+  }
   await mongoose.connect(uri);
   await Promise.all([Booking.init(), Discount.init(), CouponReservation.init()]);
   t.after(async () => {
