@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import Booking from '../../../models/Booking.js';
 import Discount from '../../../models/Discount.js';
 import CouponReservation from '../../../models/CouponReservation.js';
-import { runCouponTransaction, reserveCouponForBooking, redeemCouponForBooking, releaseCouponForBooking } from '../couponReservationService.js';
+import { runCouponTransaction, reserveCouponForBooking, redeemCouponForBooking, releaseCouponForBooking } from '../../couponReservationService.js';
 
 const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
 test('coupon reservation integration (MongoDB Replica Set)', { skip: !uri }, async (t) => {
