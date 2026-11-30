@@ -81,6 +81,7 @@ test('coupon reservation integration (MongoDB Replica Set)', { skip: !uri }, asy
   });
   await t.test('failed attempt does not release while Booking remains payable', async () => {
     const d=await discountFactory(1), b=await bookingFactory(d); await reserve(b,d);
+    await Booking.updateOne({_id:b._id},{$set:{paymentStatus:'failed',status:'pending'}});
     await runCouponTransaction(s=>releaseCouponForBooking({bookingId:b._id,session:s}));
     assert.equal((await Discount.findById(d._id)).quantity,0);
     assert.equal((await CouponReservation.findOne({booking:b._id})).status,'reserved');
