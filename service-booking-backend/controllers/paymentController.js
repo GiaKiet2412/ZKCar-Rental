@@ -1,5 +1,5 @@
 import Booking from '../models/Booking.js';
-import Discount from '../models/Discount.js';
+import { runCouponTransaction, redeemCouponForBooking, releaseCouponForBooking } from '../services/couponReservationService.js';
 import User from '../models/User.js';
 import vnpayService from '../services/vnpayService.js';
 import emailService from '../services/emailService.js';
@@ -76,64 +76,37 @@ export const createPaymentUrl = async (req, res) => {
 
 // HELPER: Cập nhật booking sau thanh toán
 const updateBookingAfterPayment = async (bookingId, transactionNo, bankCode) => {
-  const booking = await Booking.findById(bookingId)
-    .populate('vehicle')
-    .populate('user', 'name email phone');
-    
-  if (!booking) {
-    throw new Error('Booking not found');
+  await runCouponTransaction(async (session) => {
+    const current = await Booking.findById(bookingId).session(session);
+    if (!current) throw new Error('Booking not found');
+    if (current.paymentStatus === 'paid') return;
+
+    current.paymentStatus = 'paid';
+    current.status = 'confirmed';
+    current.vnpayTransactionNo = transactionNo;
+    current.vnpayBankCode = bankCode;
+    current.paidAt = new Date();
+    await current.save({ session });
+    await redeemCouponForBooking({ bookingId, session });
+  });
+
+  const booking = await Booking.findById(bookingId).populate('vehicle').populate('user', 'name email phone');
+  if (!booking) throw new Error('Booking not found');
+
+  if (booking.user && booking.discountCode) {
+    const user = await User.findById(booking.user._id);
+    if (user) { user.addUsedDiscount(booking.discountCode); await user.save(); }
   }
 
-  // Nếu đã thanh toán rồi thì skip
-  if (booking.paymentStatus === 'paid') {
-    return booking;
-  }
-
-  // Cập nhật trạng thái
-  booking.paymentStatus = 'paid';
-  booking.status = 'confirmed';
-  booking.vnpayTransactionNo = transactionNo;
-  booking.vnpayBankCode = bankCode;
-  booking.paidAt = new Date();
-
-  await booking.save();
-
-  // Giảm số lượng discount nếu có
-  if (booking.discountCode) {
-    await Discount.findOneAndUpdate(
-      { code: booking.discountCode },
-      { $inc: { quantity: -1 } }
-    );
-  }
-
-  // Cập nhật user statistics
-  if (booking.user) {
-    const user = await User.findById(booking.user);
-    if (user && booking.discountCode) {
-      user.addUsedDiscount(booking.discountCode);
-      await user.save();
-    }
-  }
-
-  // GỬI EMAIL XÁC NHẬN
   try {
-    // Ưu tiên: customerInfo.email > user.email > guestInfo.email
-    const customerEmail = 
-      booking.customerInfo?.email || 
-      booking.user?.email || 
-      booking.guestInfo?.email;
-
+    const customerEmail = booking.customerInfo?.email || booking.user?.email || booking.guestInfo?.email;
     if (customerEmail) {
       await emailService.sendBookingConfirmation(booking, customerEmail);
       console.log(`Đã gửi email xác nhận đến: ${customerEmail}`);
-    } else {
-      console.warn('Không có email để gửi xác nhận');
-    }
+    } else console.warn('Không có email để gửi xác nhận');
   } catch (emailError) {
-    // Log lỗi nhưng không throw để không ảnh hưởng đến luồng thanh toán
     console.error('Lỗi gửi email xác nhận:', emailError);
   }
-
   return booking;
 };
 
@@ -187,9 +160,16 @@ export const vnpayIPN = async (req, res) => {
       });
     } else {
       // Thanh toán thất bại
-      booking.paymentStatus = 'failed';
-      booking.status = 'cancelled';
-      await booking.save();
+      await runCouponTransaction(async (session) => {
+        const current = await Booking.findById(bookingId).session(session);
+        if (!current) throw new Error('Booking not found');
+        if (current.paymentStatus !== 'paid') {
+          current.paymentStatus = 'failed';
+          current.status = 'cancelled';
+          await current.save({ session });
+          await releaseCouponForBooking({ bookingId, session });
+        }
+      });
 
       return res.json({
         RspCode: '00',
@@ -251,9 +231,16 @@ export const vnpayReturn = async (req, res) => {
       );
     } else {
       // THANH TOÁN THẤT BẠI
-      booking.paymentStatus = 'failed';
-      booking.status = 'cancelled';
-      await booking.save();
+      await runCouponTransaction(async (session) => {
+        const current = await Booking.findById(bookingId).session(session);
+        if (!current) throw new Error('Booking not found');
+        if (current.paymentStatus !== 'paid') {
+          current.paymentStatus = 'failed';
+          current.status = 'cancelled';
+          await current.save({ session });
+          await releaseCouponForBooking({ bookingId, session });
+        }
+      });
 
       const message = vnpayService.getResponseMessage(verifyResult.responseCode);
       return res.redirect(
@@ -331,14 +318,6 @@ export const refundPayment = async (req, res) => {
     booking.paymentStatus = 'refunded';
     booking.status = 'cancelled';
     await booking.save();
-
-    // Hoàn lại số lượng discount
-    if (booking.discountCode) {
-      await Discount.findOneAndUpdate(
-        { code: booking.discountCode },
-        { $inc: { quantity: 1 } }
-      );
-    }
 
     res.json({
       success: true,
