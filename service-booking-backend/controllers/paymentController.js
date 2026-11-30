@@ -1,5 +1,5 @@
 import Booking from '../models/Booking.js';
-import { runCouponTransaction, redeemCouponForBooking, releaseCouponForBooking } from '../services/couponReservationService.js';
+import { runCouponTransaction, redeemCouponForBooking } from '../services/couponReservationService.js';
 import User from '../models/User.js';
 import vnpayService from '../services/vnpayService.js';
 import emailService from '../services/emailService.js';
@@ -167,7 +167,6 @@ export const vnpayIPN = async (req, res) => {
           current.paymentStatus = 'failed';
           current.status = 'cancelled';
           await current.save({ session });
-          await releaseCouponForBooking({ bookingId, session });
         }
       });
 
@@ -238,7 +237,6 @@ export const vnpayReturn = async (req, res) => {
           current.paymentStatus = 'failed';
           current.status = 'cancelled';
           await current.save({ session });
-          await releaseCouponForBooking({ bookingId, session });
         }
       });
 
