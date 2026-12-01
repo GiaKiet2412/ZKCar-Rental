@@ -73,7 +73,7 @@ jobs:
           exit 1
 
       - name: Run backend and Replica Set integration tests
-        run: npm test
+        run: npm test -- --test-concurrency=2
 
       - name: Check changed module syntax
         run: |
