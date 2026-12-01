@@ -1,4 +1,4 @@
-name: Coupon Reservation Integration Tests
+name: Coupon Reservation and VNPay Callback Integration Tests
 
 on:
   push:
@@ -8,8 +8,11 @@ on:
       - "service-booking-backend/controllers/bookingController.js"
       - "service-booking-backend/controllers/paymentController.js"
       - "service-booking-backend/models/CouponReservation.js"
+      - "service-booking-backend/models/ProviderPaymentEvent.js"
       - "service-booking-backend/services/couponReservationService.js"
       - "service-booking-backend/services/coupon/**"
+      - "service-booking-backend/services/vnpayCallbackService.js"
+      - "service-booking-backend/services/payment/**"
       - "service-booking-backend/package.json"
       - "service-booking-backend/package-lock.json"
       - ".github/workflows/coupon-reservation-tests.yml"
@@ -18,8 +21,11 @@ on:
       - "service-booking-backend/controllers/bookingController.js"
       - "service-booking-backend/controllers/paymentController.js"
       - "service-booking-backend/models/CouponReservation.js"
+      - "service-booking-backend/models/ProviderPaymentEvent.js"
       - "service-booking-backend/services/couponReservationService.js"
       - "service-booking-backend/services/coupon/**"
+      - "service-booking-backend/services/vnpayCallbackService.js"
+      - "service-booking-backend/services/payment/**"
       - "service-booking-backend/package.json"
       - "service-booking-backend/package-lock.json"
       - ".github/workflows/coupon-reservation-tests.yml"
@@ -30,7 +36,7 @@ permissions:
 
 jobs:
   coupon-reservation:
-    name: Coupon reservation tests on MongoDB Replica Set
+    name: Coupon and VNPay callback tests on MongoDB Replica Set
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -55,16 +61,12 @@ jobs:
         run: |
           docker run -d --name mongodb -p 27017:27017 mongo:7.0 mongod --replSet rs0 --bind_ip_all
           for attempt in {1..30}; do
-            if docker exec mongodb mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1; then
-              break
-            fi
+            if docker exec mongodb mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok' | grep -q 1; then break; fi
             sleep 2
           done
           docker exec mongodb mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
           for attempt in {1..30}; do
-            if docker exec mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then
-              exit 0
-            fi
+            if docker exec mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then exit 0; fi
             sleep 2
           done
           echo "MongoDB Replica Set did not become writable primary"
@@ -73,10 +75,13 @@ jobs:
       - name: Run backend and Replica Set integration tests
         run: npm test
 
-      - name: Check coupon reservation module syntax
+      - name: Check changed module syntax
         run: |
           node --check controllers/bookingController.js
           node --check controllers/paymentController.js
           node --check models/CouponReservation.js
+          node --check models/ProviderPaymentEvent.js
           node --check services/couponReservationService.js
+          node --check services/vnpayCallbackService.js
           node --check services/coupon/__tests__/couponReservation.integration.test.js
+          node --check services/payment/__tests__/vnpayCallback.integration.test.js
