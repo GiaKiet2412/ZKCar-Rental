@@ -18,6 +18,30 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
   if (!/test/i.test(databaseName)) throw new Error('Replica Set test URI must target a dedicated test database.');
   await mongoose.connect(uri);
   await Promise.all([Booking.init(), Discount.init(), CouponReservation.init(), ProviderPaymentEvent.init(), Vehicle.init()]);
+  const barrierCollection = mongoose.connection.collection('__price007a_test_suite_barriers');
+  const runId = `${process.env.GITHUB_RUN_ID || 'local'}:${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+  const ownBarrierId = `${runId}:vnpay`;
+  const peerBarrierId = `${runId}:coupon`;
+  t.after(async () => {
+    await barrierCollection.deleteOne({ _id: ownBarrierId });
+  });
+  await barrierCollection.updateOne(
+    { _id: ownBarrierId },
+    { $set: { startedAt: new Date() } },
+    { upsert: true }
+  );
+  const barrierDeadline = Date.now() + 15000;
+  let bothSuitesStarted = false;
+  while (Date.now() < barrierDeadline) {
+    bothSuitesStarted = await barrierCollection.countDocuments({
+      _id: { $in: [ownBarrierId, peerBarrierId] }
+    }) === 2;
+    if (bothSuitesStarted) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  if (!bothSuitesStarted) {
+    throw new Error('Coupon and VNPay integration suites did not start concurrently.');
+  }
   const ids = { bookings: [], discounts: [], events: [] };
   const cleanupFixtures = async ({ bookings, discounts, events }) => {
     if (events.length) await ProviderPaymentEvent.deleteMany({ _id: { $in: events } });
