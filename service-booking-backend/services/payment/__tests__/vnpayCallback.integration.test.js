@@ -5,6 +5,7 @@ import Booking from '../../../models/Booking.js';
 import Discount from '../../../models/Discount.js';
 import CouponReservation from '../../../models/CouponReservation.js';
 import ProviderPaymentEvent from '../../../models/ProviderPaymentEvent.js';
+import Vehicle from '../../../models/Vehicle.js';
 import {
   runCouponTransaction, reserveCouponForBooking, releaseCouponForBooking
 } from '../../couponReservationService.js';
@@ -15,7 +16,7 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
   const databaseName = new URL(uri).pathname.replace(/^\/+/, '');
   if (!/test/i.test(databaseName)) throw new Error('Replica Set test URI must target a dedicated test database.');
   await mongoose.connect(uri);
-  await Promise.all([Booking.init(), Discount.init(), CouponReservation.init(), ProviderPaymentEvent.init()]);
+  await Promise.all([Booking.init(), Discount.init(), CouponReservation.init(), ProviderPaymentEvent.init(), Vehicle.init()]);
   const ids = { bookings: [], discounts: [], events: [] };
   t.after(async () => {
     await Promise.all([
@@ -49,7 +50,8 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
     }));
     const event = await registerVnpayOrder({ booking, orderId, amount: 50000 });
     ids.events.push(event._id);
-    const call = (responseCode = '00', transactionNo = `TX${new mongoose.Types.ObjectId()}`) =>
+    const defaultTransactionNo = `TX${new mongoose.Types.ObjectId()}`;
+    const call = (responseCode = '00', transactionNo = defaultTransactionNo) =>
       processVnpayCallback({
         bookingId: booking._id.toString(), orderId, amount: 50000,
         responseCode, transactionNo, bankCode: 'TEST', payDate: '20261201070000'
@@ -124,7 +126,7 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
     const c = await makeCase();
     await Booking.updateOne({ _id: c.booking._id }, { $set: { status: 'cancelled' } });
     await runCouponTransaction(s => releaseCouponForBooking({ bookingId: c.booking._id, session: s }));
-    await c.call(); await c.call();
+    await c.call('00', 'LATE-TX'); await c.call('00', 'LATE-TX');
     assert.equal(await ProviderPaymentEvent.countDocuments({ orderId: c.orderId }), 1);
   });
 
