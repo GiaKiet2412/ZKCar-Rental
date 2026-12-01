@@ -13,62 +13,49 @@ import { processVnpayCallback, registerVnpayOrder } from '../../vnpayCallbackSer
 
 const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
 
-const diagnosticStep = async (label, bookingId, operation) => {
-  const exists = async (id) => id ? Boolean(await Booking.findById(id).select('_id').lean()) : null;
-  console.log('[PRICE007A-DIAG] BEFORE', JSON.stringify({
-    label, bookingId: bookingId?.toString() || null, bookingExists: await exists(bookingId)
-  }));
-  try {
-    const result = await operation();
-    const id = bookingId || result?._id;
-    console.log('[PRICE007A-DIAG] AFTER', JSON.stringify({
-      label, bookingId: id?.toString() || null, bookingExists: await exists(id),
-      matchedCount: result?.matchedCount, modifiedCount: result?.modifiedCount
-    }));
-    return result;
-  } catch (error) {
-    console.error('[PRICE007A-DIAG] REJECTED', label, error?.stack || error);
-    throw error;
-  }
-};
 test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri }, async (t) => {
   const databaseName = new URL(uri).pathname.replace(/^\/+/, '');
   if (!/test/i.test(databaseName)) throw new Error('Replica Set test URI must target a dedicated test database.');
   await mongoose.connect(uri);
   await Promise.all([Booking.init(), Discount.init(), CouponReservation.init(), ProviderPaymentEvent.init(), Vehicle.init()]);
   const ids = { bookings: [], discounts: [], events: [] };
+  const cleanupFixtures = async ({ bookings, discounts, events }) => {
+    if (events.length) await ProviderPaymentEvent.deleteMany({ _id: { $in: events } });
+    if (bookings.length) {
+      await CouponReservation.deleteMany({ booking: { $in: bookings } });
+      await Booking.deleteMany({ _id: { $in: bookings } });
+    }
+    if (discounts.length) await Discount.deleteMany({ _id: { $in: discounts } });
+  };
   t.after(async () => {
-    await Promise.all([
-      ProviderPaymentEvent.deleteMany({ _id: { $in: ids.events } }),
-      CouponReservation.deleteMany({ booking: { $in: ids.bookings } }),
-      Booking.deleteMany({ _id: { $in: ids.bookings } }),
-      Discount.deleteMany({ _id: { $in: ids.discounts } })
-    ]);
-    await mongoose.disconnect();
+    try {
+      await cleanupFixtures(ids);
+    } finally {
+      await mongoose.disconnect();
+    }
   });
 
-  const makeCase = async ({ status = 'pending', paymentStatus = 'pending', coupon = true, diagnostic = false } = {}) => {
+  const makeCase = async ({ status = 'pending', paymentStatus = 'pending', coupon = true } = {}) => {
     const code = `T${new mongoose.Types.ObjectId().toString().slice(-10)}`.toUpperCase();
     const discount = coupon ? await Discount.create({
       code, discountValue: 10, quantity: 2,
       validFrom: new Date(Date.now() - 60000), validTo: new Date(Date.now() + 600000)
     }) : null;
     if (discount) ids.discounts.push(discount._id);
-    const step = diagnostic ? diagnosticStep : async (_label, _id, operation) => operation();
-    const booking = await step('makeCase.Booking.create', null, () => Booking.create({
+    const booking = await Booking.create({
       vehicle: new mongoose.Types.ObjectId(), pickupDate: new Date(Date.now() + 86400000),
       returnDate: new Date(Date.now() + 172800000), originalAmount: 100000,
       finalAmount: 90000, discountCode: discount?.code, status, paymentStatus,
       paidAmount: 50000, vnpayOrderId: null
-    }));
+    });
     ids.bookings.push(booking._id);
     const orderId = `${booking._id}_${new mongoose.Types.ObjectId()}`;
     booking.vnpayOrderId = orderId;
-    await step('makeCase.booking.save-vnpayOrderId', booking._id, () => booking.save());
-    if (discount) await step('makeCase.reserveCouponForBooking', booking._id, () => runCouponTransaction(s => reserveCouponForBooking({
+    await booking.save();
+    if (discount) await runCouponTransaction(s => reserveCouponForBooking({
       bookingId: booking._id, discountId: discount._id, session: s
-    })));
-    const event = await step('makeCase.registerVnpayOrder', booking._id, () => registerVnpayOrder({ booking, orderId, amount: 50000 }));
+    }));
+    const event = await registerVnpayOrder({ booking, orderId, amount: 50000 });
     ids.events.push(event._id);
     const defaultTransactionNo = `TX${new mongoose.Types.ObjectId()}`;
     const call = (responseCode = '00', transactionNo = defaultTransactionNo) =>
@@ -131,29 +118,15 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
   });
 
   await t.test('late success after cancellation is persisted for reconciliation', async () => {
-    const c = await makeCase({ diagnostic: true });
-    const cancellation = await diagnosticStep('test.Booking.updateOne.cancel', c.booking._id, () =>
-      Booking.updateOne({ _id: c.booking._id }, { $set: { status: 'cancelled' } }));
-    console.log('[PRICE007A-DIAG] CANCELLATION_RESULT', JSON.stringify({
-      bookingId: c.booking._id.toString(),
-      matchedCount: cancellation.matchedCount,
-      modifiedCount: cancellation.modifiedCount
-    }));
-    await diagnosticStep('test.read.beforeCouponRelease', c.booking._id, () => Booking.findById(c.booking._id).lean());
-    await diagnosticStep('test.runCouponTransaction.releaseCoupon', c.booking._id, () =>
-      runCouponTransaction(s => releaseCouponForBooking({ bookingId: c.booking._id, session: s })));
-    await diagnosticStep('test.read.afterCouponRelease', c.booking._id, () => Booking.findById(c.booking._id).lean());
-    const result = await diagnosticStep('test.c.call.processVnpayCallback', c.booking._id, () => c.call());
-    const event = await diagnosticStep('test.ProviderPaymentEvent.findOne', c.booking._id, () =>
-      ProviderPaymentEvent.findOne({ orderId: c.orderId }).lean());
-    const finalBooking = await diagnosticStep('test.final.Booking.findById', c.booking._id, () =>
-      Booking.findById(c.booking._id).lean());
-    const finalReservation = await diagnosticStep('test.final.CouponReservation.findOne', c.booking._id, () =>
-      CouponReservation.findOne({ booking: c.booking._id }).lean());
+    const c = await makeCase();
+    await Booking.updateOne({ _id: c.booking._id }, { $set: { status: 'cancelled' } });
+    await runCouponTransaction(s => releaseCouponForBooking({ bookingId: c.booking._id, session: s }));
+    const result = await c.call();
+    const event = await ProviderPaymentEvent.findOne({ orderId: c.orderId });
     assert.equal(result.outcome, 'reconciliation_required');
     assert.equal(event.status, 'reconciliation_required');
-    assert.equal(finalBooking.paymentStatus, 'pending');
-    assert.equal(finalReservation.status, 'released');
+    assert.equal((await Booking.findById(c.booking._id)).paymentStatus, 'pending');
+    assert.equal((await CouponReservation.findOne({ booking: c.booking._id })).status, 'released');
   });
 
   await t.test('late success never redeems a released reservation', async () => {
@@ -205,5 +178,39 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
     assert.equal((await Booking.findById(c.booking._id)).paymentStatus, 'paid');
     assert.equal((await CouponReservation.findOne({ booking: c.booking._id })).status, 'redeemed');
     assert.equal((await Discount.findById(c.discount._id)).quantity, 1);
+  });
+
+  await t.test('cleanup preserves fixtures not owned by VNPay suite', async () => {
+    let foreignDiscount, foreignBooking, foreignEvent;
+    try {
+      foreignDiscount = await Discount.create({
+        code: `FOREIGN${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`,
+        discountValue: 10, quantity: 1,
+        validFrom: new Date(Date.now() - 60000), validTo: new Date(Date.now() + 600000)
+      });
+      foreignBooking = await Booking.create({
+        vehicle: new mongoose.Types.ObjectId(), pickupDate: new Date(Date.now() + 86400000),
+        returnDate: new Date(Date.now() + 172800000), originalAmount: 100000,
+        finalAmount: 90000, discountCode: foreignDiscount.code, status: 'pending', paymentStatus: 'pending'
+      });
+      await runCouponTransaction(s => reserveCouponForBooking({
+        bookingId: foreignBooking._id, discountId: foreignDiscount._id, session: s
+      }));
+      foreignEvent = await registerVnpayOrder({
+        booking: foreignBooking, orderId: `FOREIGN_${new mongoose.Types.ObjectId()}`, amount: 50000
+      });
+
+      await cleanupFixtures(ids);
+
+      assert.ok(await Booking.exists({ _id: foreignBooking._id }));
+      assert.ok(await Discount.exists({ _id: foreignDiscount._id }));
+      assert.ok(await CouponReservation.exists({ booking: foreignBooking._id }));
+      assert.ok(await ProviderPaymentEvent.exists({ _id: foreignEvent._id }));
+    } finally {
+      if (foreignEvent) await ProviderPaymentEvent.deleteOne({ _id: foreignEvent._id });
+      if (foreignBooking) await CouponReservation.deleteMany({ booking: foreignBooking._id });
+      if (foreignBooking) await Booking.deleteOne({ _id: foreignBooking._id });
+      if (foreignDiscount) await Discount.deleteOne({ _id: foreignDiscount._id });
+    }
   });
 });
