@@ -101,8 +101,11 @@ export const processVnpayCallback = async ({
   const settlement = await runCouponTransaction(async (session) => {
     const currentEvent = await ProviderPaymentEvent.findById(event._id).session(session);
     if (!currentEvent) throw new Error('Persisted VNPay payment event disappeared');
-    if (['settled', 'reconciliation_required'].includes(currentEvent.status)) {
-      return { outcome: currentEvent.status, newlySettled: false };
+    if (currentEvent.status === 'settled') {
+      return { outcome: 'already_settled', newlySettled: false };
+    }
+    if (currentEvent.status === 'reconciliation_required') {
+      return { outcome: 'reconciliation_required', newlySettled: false };
     }
 
     const current = await Booking.findById(bookingId).session(session);

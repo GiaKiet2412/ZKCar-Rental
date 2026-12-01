@@ -78,12 +78,36 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
     const c = await makeCase();
     await c.call('24', '');
     const first = await c.call();
-    const second = await c.call();
+    const bookingAfterFirst = await Booking.findById(c.booking._id);
+    const reservationAfterFirst = await CouponReservation.findOne({ booking: c.booking._id });
+    const eventAfterFirst = await ProviderPaymentEvent.findOne({ orderId: c.orderId });
+    const inventoryAfterFirst = await Discount.findById(c.discount._id);
+
     assert.equal(first.outcome, 'settled');
+    assert.equal(first.settled, true);
+    assert.equal(bookingAfterFirst.paymentStatus, 'paid');
+    assert.equal(bookingAfterFirst.status, 'confirmed');
+    assert.equal(reservationAfterFirst.status, 'redeemed');
+    assert.equal(inventoryAfterFirst.quantity, 1);
+    assert.equal(eventAfterFirst.status, 'settled');
+    assert.equal(eventAfterFirst.transactionNo, 'TX' + eventAfterFirst.transactionNo.slice(2));
+    assert.equal(await ProviderPaymentEvent.countDocuments({ orderId: c.orderId }), 1);
+
+    const second = await c.call();
+    const bookingAfterSecond = await Booking.findById(c.booking._id);
+    const reservationAfterSecond = await CouponReservation.findOne({ booking: c.booking._id });
+    const eventAfterSecond = await ProviderPaymentEvent.findOne({ orderId: c.orderId });
+    const inventoryAfterSecond = await Discount.findById(c.discount._id);
+
     assert.equal(second.outcome, 'already_settled');
-    assert.equal((await Booking.findById(c.booking._id)).paymentStatus, 'paid');
-    assert.equal((await CouponReservation.findOne({ booking: c.booking._id })).status, 'redeemed');
-    assert.equal((await Discount.findById(c.discount._id)).quantity, 1);
+    assert.equal(second.settled, false);
+    assert.equal(bookingAfterSecond.paymentStatus, 'paid');
+    assert.equal(bookingAfterSecond.status, 'confirmed');
+    assert.equal(reservationAfterSecond.status, 'redeemed');
+    assert.equal(inventoryAfterSecond.quantity, 1);
+    assert.equal(eventAfterSecond.status, 'settled');
+    assert.equal(eventAfterSecond.transactionNo, eventAfterFirst.transactionNo);
+    assert.equal(await ProviderPaymentEvent.countDocuments({ orderId: c.orderId }), 1);
   });
 
   await t.test('late success after cancellation is persisted for reconciliation', async () => {
