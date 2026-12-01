@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import Booking from '../../../models/Booking.js';
 import Discount from '../../../models/Discount.js';
 import CouponReservation from '../../../models/CouponReservation.js';
+import ProviderPaymentEvent from '../../../models/ProviderPaymentEvent.js';
 import { runCouponTransaction, reserveCouponForBooking, redeemCouponForBooking, releaseCouponForBooking } from '../../couponReservationService.js';
 
 const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
@@ -13,20 +14,39 @@ test('coupon reservation integration (MongoDB Replica Set)', { skip: !uri }, asy
     throw new Error('MONGODB_REPLICA_SET_TEST_URI must target a dedicated database whose name contains "test".');
   }
   await mongoose.connect(uri);
-  await Promise.all([Booking.init(), Discount.init(), CouponReservation.init()]);
+  await Promise.all([Booking.init(), Discount.init(), CouponReservation.init(), ProviderPaymentEvent.init()]);
+  const fixtureIds = { bookings: [], discounts: [] };
+  const cleanupFixtures = async ({ bookings, discounts }) => {
+    if (bookings.length) {
+      await CouponReservation.deleteMany({ booking: { $in: bookings } });
+      await Booking.deleteMany({ _id: { $in: bookings } });
+    }
+    if (discounts.length) await Discount.deleteMany({ _id: { $in: discounts } });
+  };
   t.after(async () => {
-    await Promise.all([CouponReservation.deleteMany({}), Booking.deleteMany({}), Discount.deleteMany({})]);
-    await mongoose.disconnect();
+    try {
+      await cleanupFixtures(fixtureIds);
+    } finally {
+      await mongoose.disconnect();
+    }
   });
-  const discountFactory = (quantity) => Discount.create({
-    code: `TEST${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`,
-    discountValue: 10, quantity, validFrom: new Date(Date.now()-60000), validTo: new Date(Date.now()+60000)
-  });
-  const bookingFactory = (discount) => Booking.create({
-    vehicle: new mongoose.Types.ObjectId(), pickupDate: new Date(Date.now()+86400000),
-    returnDate: new Date(Date.now()+172800000), originalAmount: 100000,
-    finalAmount: 90000, discountCode: discount.code, status: 'pending', paymentStatus: 'pending'
-  });
+  const discountFactory = async (quantity) => {
+    const discount = await Discount.create({
+      code: `TEST${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`,
+      discountValue: 10, quantity, validFrom: new Date(Date.now()-60000), validTo: new Date(Date.now()+60000)
+    });
+    fixtureIds.discounts.push(discount._id);
+    return discount;
+  };
+  const bookingFactory = async (discount) => {
+    const booking = await Booking.create({
+      vehicle: new mongoose.Types.ObjectId(), pickupDate: new Date(Date.now()+86400000),
+      returnDate: new Date(Date.now()+172800000), originalAmount: 100000,
+      finalAmount: 90000, discountCode: discount.code, status: 'pending', paymentStatus: 'pending'
+    });
+    fixtureIds.bookings.push(booking._id);
+    return booking;
+  };
   const reserve = (b,d) => runCouponTransaction(session => reserveCouponForBooking({bookingId:b._id,discountId:d._id,session}));
 
   await t.test('reserve success and inventory decrement', async () => {
@@ -93,5 +113,37 @@ test('coupon reservation integration (MongoDB Replica Set)', { skip: !uri }, asy
     await runCouponTransaction(s=>releaseCouponForBooking({bookingId:other._id,session:s}));
     assert.equal((await CouponReservation.findOne({booking:owner._id})).status,'reserved');
     assert.equal((await Discount.findById(d._id)).quantity,0);
+  });
+  await t.test('cleanup preserves fixtures not owned by Coupon Reservation suite', async () => {
+    let foreignDiscount, foreignBooking, foreignEvent;
+    try {
+      foreignDiscount = await Discount.create({
+        code: `FOREIGN${new mongoose.Types.ObjectId().toString().slice(-8).toUpperCase()}`,
+        discountValue: 10, quantity: 1,
+        validFrom: new Date(Date.now()-60000), validTo: new Date(Date.now()+60000)
+      });
+      foreignBooking = await Booking.create({
+        vehicle: new mongoose.Types.ObjectId(), pickupDate: new Date(Date.now()+86400000),
+        returnDate: new Date(Date.now()+172800000), originalAmount: 100000,
+        finalAmount: 90000, discountCode: foreignDiscount.code, status: 'pending', paymentStatus: 'pending'
+      });
+      await reserve(foreignBooking, foreignDiscount);
+      foreignEvent = await ProviderPaymentEvent.create({
+        provider: 'vnpay', booking: foreignBooking._id,
+        orderId: `FOREIGN_${new mongoose.Types.ObjectId()}`, amount: 50000, status: 'received'
+      });
+
+      await cleanupFixtures(fixtureIds);
+
+      assert.ok(await Booking.exists({ _id: foreignBooking._id }));
+      assert.ok(await Discount.exists({ _id: foreignDiscount._id }));
+      assert.ok(await CouponReservation.exists({ booking: foreignBooking._id }));
+      assert.ok(await ProviderPaymentEvent.exists({ _id: foreignEvent._id }));
+    } finally {
+      if (foreignEvent) await ProviderPaymentEvent.deleteOne({ _id: foreignEvent._id });
+      if (foreignBooking) await CouponReservation.deleteMany({ booking: foreignBooking._id });
+      if (foreignBooking) await Booking.deleteOne({ _id: foreignBooking._id });
+      if (foreignDiscount) await Discount.deleteOne({ _id: foreignDiscount._id });
+    }
   });
 });
