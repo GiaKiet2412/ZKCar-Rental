@@ -56,7 +56,7 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
         bookingId: booking._id.toString(), orderId, amount: 50000,
         responseCode, transactionNo, bankCode: 'TEST', payDate: '20261201070000'
       });
-    return { booking, discount, orderId, call };
+    return { booking, discount, orderId, transactionNo: defaultTransactionNo, call };
   };
 
   await t.test('failure callback keeps payable Booking and reservation reserved', async () => {
@@ -90,7 +90,7 @@ test('VNPay callback settlement integration (MongoDB Replica Set)', { skip: !uri
     assert.equal(reservationAfterFirst.status, 'redeemed');
     assert.equal(inventoryAfterFirst.quantity, 1);
     assert.equal(eventAfterFirst.status, 'settled');
-    assert.equal(eventAfterFirst.transactionNo, 'TX' + eventAfterFirst.transactionNo.slice(2));
+    assert.equal(eventAfterFirst.transactionNo, c.transactionNo);
     assert.equal(await ProviderPaymentEvent.countDocuments({ orderId: c.orderId }), 1);
 
     const second = await c.call();
