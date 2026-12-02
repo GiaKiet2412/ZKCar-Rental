@@ -1,6 +1,6 @@
 import Booking from '../models/Booking.js';
 import vnpayService from '../services/vnpayService.js';
-import { registerVnpayOrder, processVnpayCallback } from '../services/vnpayCallbackService.js';
+import { registerVnpayOrder, processVnpayCallback, ipnErrorResponse } from '../services/vnpayCallbackService.js';
 
 // Tạo URL thanh toán VNPay
 export const createPaymentUrl = async (req, res) => {
@@ -67,6 +67,9 @@ export const vnpayIPN = async (req, res) => {
     const result = await processVerifiedCallback(verified);
     return res.json({ RspCode: '00', Message: result.outcome === 'reconciliation_required' ? 'Payment recorded for reconciliation' : 'Confirm Success' });
   } catch (error) {
+    // Missing booking keeps the original IPN contract (404 + RspCode 01); everything else stays 99.
+    const mapped = ipnErrorResponse(error);
+    if (mapped) return res.status(mapped.status).json(mapped.body);
     console.error('Error processing VNPay IPN:', error);
     return res.status(500).json({ RspCode: '99', Message: 'System error' });
   }
@@ -89,6 +92,9 @@ export const vnpayReturn = async (req, res) => {
     }
     return res.redirect(`${process.env.CLIENT_URL}/payment/success?bookingId=${verified.bookingId}&amount=${verified.result.amount}`);
   } catch (error) {
+    if (error?.code === 'BOOKING_NOT_FOUND') {
+      return res.redirect(`${process.env.CLIENT_URL}/payment/failed?message=Khong%20tim%20thay%20booking`);
+    }
     console.error('Error processing VNPay return:', error);
     return res.redirect(`${process.env.CLIENT_URL}/payment/failed?message=Loi%20he%20thong`);
   }

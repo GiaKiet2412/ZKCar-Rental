@@ -10,14 +10,28 @@ const requireSession = (session) => {
   if (!session) throw new TypeError('MongoDB session is required');
 };
 
+const TRANSACTION_OPTIONS = {
+  readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary'
+};
+
 export const runCouponTransaction = async (operation) => {
   const session = await mongoose.startSession();
   try {
-    return await session.withTransaction(() => operation(session), {
-      readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary'
-    });
+    return await session.withTransaction(() => operation(session), TRANSACTION_OPTIONS);
   } finally { await session.endSession(); }
 };
+
+// Persists a Booking that was instantiated before the transaction starts, together with
+// its coupon reservation. Mongoose's Connection#transaction() is used on purpose: unlike a
+// raw session.withTransaction(), it resets the document state ($isNew) when the callback
+// is retried after a TransientTransactionError, so the retried save() inserts the Booking again.
+export const persistBookingWithCoupon = ({ booking, discountId }) =>
+  mongoose.connection.transaction(async (session) => {
+    await booking.save({ session });
+    if (discountId) {
+      await reserveCouponForBooking({ bookingId: booking._id, discountId, session });
+    }
+  }, TRANSACTION_OPTIONS);
 
 export const reserveCouponForBooking = async ({ bookingId, discountId, session }) => {
   requireSession(session);

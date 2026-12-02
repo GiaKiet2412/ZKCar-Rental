@@ -7,6 +7,18 @@ import { runCouponTransaction, redeemCouponForBooking } from './couponReservatio
 
 const PROVIDER = 'vnpay';
 
+export class BookingNotFoundError extends Error {
+  constructor() { super('Booking not found'); this.code = 'BOOKING_NOT_FOUND'; }
+}
+
+// Maps a known callback error to the IPN response VNPay receives; null means "not mapped",
+// and the controller keeps its generic 99 response.
+export const ipnErrorResponse = (error) => (
+  error?.code === 'BOOKING_NOT_FOUND'
+    ? { status: 404, body: { RspCode: '01', Message: 'Order not found' } }
+    : null
+);
+
 const getOrCreateEvent = async ({ booking, orderId, amount }) => {
   let event = await ProviderPaymentEvent.findOne({ provider: PROVIDER, orderId });
   if (!event) {
@@ -65,7 +77,7 @@ export const processVnpayCallback = async ({
     throw new Error('Invalid VNPay callback transaction data');
   }
   const booking = await Booking.findById(bookingId);
-  if (!booking) throw new Error('Booking not found');
+  if (!booking) throw new BookingNotFoundError();
   const event = await getOrCreateEvent({ booking, orderId, amount });
 
   if (responseCode !== '00') {
