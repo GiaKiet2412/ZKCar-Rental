@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
 import Discount from '../models/Discount.js';
-import { reserveCouponForBooking, releaseCouponForBooking } from '../services/couponReservationService.js';
+import { persistBookingWithCoupon, releaseCouponForBooking } from '../services/couponReservationService.js';
 import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
 import emailService from '../services/emailService.js';
@@ -297,17 +297,9 @@ export const createBooking = async (req, res) => {
       paymentStatus: 'pending'
     });
 
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        await booking.save({ session });
-        if (discountId) {
-          await reserveCouponForBooking({ bookingId: booking._id, discountId, session });
-        }
-      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary' });
-    } finally {
-      await session.endSession();
-    }
+    // The Booking above is instantiated before the transaction starts, so it is persisted through
+    // persistBookingWithCoupon (Connection#transaction()), which stays correct if the callback is retried.
+    await persistBookingWithCoupon({ booking, discountId });
 
     // ===== TRACK DISCOUNT USAGE (nếu user đã đăng nhập) =====
     if (userId && discountCode) {
