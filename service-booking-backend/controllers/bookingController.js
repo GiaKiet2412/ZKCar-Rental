@@ -1,5 +1,7 @@
+import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
 import Discount from '../models/Discount.js';
+import { persistBookingWithCoupon, releaseCouponForBooking } from '../services/couponReservationService.js';
 import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
 import emailService from '../services/emailService.js';
@@ -85,6 +87,7 @@ export const createBooking = async (req, res) => {
     const userId = req.user?._id;
     let finalDiscountAmount = 0;
     let discountInfo = null;
+    let discountId = null;
 
     // ===== PREPARE CUSTOMER INFO =====
     let finalCustomerInfo = customerInfo || guestInfo;
@@ -245,6 +248,8 @@ export const createBooking = async (req, res) => {
         }
       }
 
+      discountId = discount._id;
+
       // 7. Tính toán số tiền giảm
       if (discount.discountType === 'percent') {
         finalDiscountAmount = (originalAmount * discount.discountValue) / 100;
@@ -256,10 +261,6 @@ export const createBooking = async (req, res) => {
       }
 
       finalDiscountAmount = Math.round(finalDiscountAmount);
-
-      // 8. Giảm số lượng mã
-      discount.quantity -= 1;
-      await discount.save();
 
       discountInfo = {
         code: discount.code,
@@ -296,7 +297,9 @@ export const createBooking = async (req, res) => {
       paymentStatus: 'pending'
     });
 
-    await booking.save();
+    // The Booking above is instantiated before the transaction starts, so it is persisted through
+    // persistBookingWithCoupon (Connection#transaction()), which stays correct if the callback is retried.
+    await persistBookingWithCoupon({ booking, discountId });
 
     // ===== TRACK DISCOUNT USAGE (nếu user đã đăng nhập) =====
     if (userId && discountCode) {
@@ -317,18 +320,10 @@ export const createBooking = async (req, res) => {
   } catch (err) {
     console.error('Error creating booking:', err);
     
-    // Rollback discount quantity nếu có lỗi
-    if (req.body.discountCode) {
-      try {
-        await Discount.findOneAndUpdate(
-          { code: req.body.discountCode.toUpperCase() },
-          { $inc: { quantity: 1 } }
-        );
-      } catch (rollbackErr) {
-        console.error('Error rolling back discount:', rollbackErr);
-      }
+    if (err.code === 'COUPON_UNAVAILABLE') {
+      return res.status(400).json({ success: false, message: 'Mã giảm giá đã hết lượt sử dụng' });
     }
-    
+
     res.status(500).json({ 
       success: false,
       message: 'Lỗi khi tạo booking',
@@ -516,12 +511,20 @@ export const updateBookingStatus = async (req, res) => {
       return res.status(400).json({ message: 'Trạng thái không hợp lệ' });
     }
 
-    const booking = await Booking.findByIdAndUpdate(
-      id,
-      { status },
-      { new: true }
-    ).populate('vehicle').populate('user');
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const current = await Booking.findById(id).session(session);
+        if (!current) return;
+        current.status = status;
+        await current.save({ session });
+        if (status === 'cancelled') await releaseCouponForBooking({ bookingId: current._id, session });
+      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary' });
+    } finally {
+      await session.endSession();
+    }
 
+    const booking = await Booking.findById(id).populate('vehicle').populate('user');
     if (!booking) {
       return res.status(404).json({ message: 'Không tìm thấy booking' });
     }
@@ -570,16 +573,20 @@ export const cancelBooking = async (req, res) => {
       });
     }
 
-    booking.status = 'cancelled';
-    await booking.save();
-
-    // Hoàn lại discount quantity
-    if (booking.discountCode && booking.paymentStatus === 'paid') {
-      await Discount.findOneAndUpdate(
-        { code: booking.discountCode },
-        { $inc: { quantity: 1 } }
-      );
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const current = await Booking.findById(id).session(session);
+        if (!current) throw new Error('BOOKING_NOT_FOUND');
+        if (current.status !== 'pending' && current.paymentStatus === 'paid') throw new Error('BOOKING_ALREADY_PAID');
+        current.status = 'cancelled';
+        await current.save({ session });
+        await releaseCouponForBooking({ bookingId: current._id, session });
+      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary' });
+    } finally {
+      await session.endSession();
     }
+    booking.status = 'cancelled';
 
     // Gửi email thông báo hủy
     try {
@@ -601,6 +608,7 @@ export const cancelBooking = async (req, res) => {
       booking
     });
   } catch (err) {
+    if (err.message === 'BOOKING_ALREADY_PAID') return res.status(400).json({ message: 'Không thể hủy booking đã thanh toán. Vui lòng liên hệ hỗ trợ.' });
     console.error('Error cancelling booking:', err);
     res.status(500).json({ 
       success: false,

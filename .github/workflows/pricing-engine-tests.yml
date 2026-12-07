@@ -9,9 +9,6 @@ on:
       - "service-booking-backend/services/pricing/**"
       - ".github/workflows/pricing-engine-tests.yml"
   pull_request:
-    paths:
-      - "service-booking-backend/services/pricing/**"
-      - ".github/workflows/pricing-engine-tests.yml"
   workflow_dispatch:
 
 permissions:
