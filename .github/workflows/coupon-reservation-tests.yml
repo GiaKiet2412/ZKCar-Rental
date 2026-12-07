@@ -3,32 +3,8 @@ name: Coupon Reservation and VNPay Callback Integration Tests
 on:
   push:
     branches:
-      - feature/price-005-coupon-reservation
-    paths:
-      - "service-booking-backend/controllers/bookingController.js"
-      - "service-booking-backend/controllers/paymentController.js"
-      - "service-booking-backend/models/CouponReservation.js"
-      - "service-booking-backend/models/ProviderPaymentEvent.js"
-      - "service-booking-backend/services/couponReservationService.js"
-      - "service-booking-backend/services/coupon/**"
-      - "service-booking-backend/services/vnpayCallbackService.js"
-      - "service-booking-backend/services/payment/**"
-      - "service-booking-backend/package.json"
-      - "service-booking-backend/package-lock.json"
-      - ".github/workflows/coupon-reservation-tests.yml"
+      - main
   pull_request:
-    paths:
-      - "service-booking-backend/controllers/bookingController.js"
-      - "service-booking-backend/controllers/paymentController.js"
-      - "service-booking-backend/models/CouponReservation.js"
-      - "service-booking-backend/models/ProviderPaymentEvent.js"
-      - "service-booking-backend/services/couponReservationService.js"
-      - "service-booking-backend/services/coupon/**"
-      - "service-booking-backend/services/vnpayCallbackService.js"
-      - "service-booking-backend/services/payment/**"
-      - "service-booking-backend/package.json"
-      - "service-booking-backend/package-lock.json"
-      - ".github/workflows/coupon-reservation-tests.yml"
   workflow_dispatch:
 
 permissions:
@@ -83,5 +59,6 @@ jobs:
           node --check models/ProviderPaymentEvent.js
           node --check services/couponReservationService.js
           node --check services/vnpayCallbackService.js
+          node --check services/vnpayService.js
           node --check services/coupon/__tests__/couponReservation.integration.test.js
           node --check services/payment/__tests__/vnpayCallback.integration.test.js
