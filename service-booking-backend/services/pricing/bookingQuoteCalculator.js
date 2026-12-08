@@ -14,6 +14,7 @@ export const QUOTE_ERROR_CODES = Object.freeze({
   INVALID_PRICE: 'QUOTE_INVALID_PRICE',
   INVALID_TIME: 'QUOTE_INVALID_TIME',
   INVALID_INSURANCE_PLAN: 'QUOTE_INVALID_INSURANCE_PLAN',
+  UNRESOLVED_OPTIONS: 'QUOTE_UNRESOLVED_OPTIONS',
 });
 
 export class QuoteError extends Error {
@@ -108,4 +109,54 @@ export function calculateBookingQuote({
     holdFee: HOLD_FEE,
     depositAmount: DEPOSIT_AMOUNT,
   };
+}
+
+/**
+ * Resolve a quote for clients that do not send the insurance plan / return option
+ * explicitly (the current booking page only sends the resulting fees).
+ *
+ * The client's fee numbers are NEVER used as amounts: they are only used to pick
+ * which valid option (insurance plan, one-way or round-trip delivery) the customer
+ * selected. Every amount in the result is computed by the server. A fee that does
+ * not match any valid option is rejected.
+ */
+export function resolveBookingQuote({
+  insurancePlan,
+  selfReturn,
+  clientInsuranceFee,
+  clientDeliveryFee,
+  ...base
+}) {
+  let plan = insurancePlan;
+  if (plan === undefined || plan === null) {
+    plan = Object.keys(INSURANCE_RATES).find(
+      (candidate) =>
+        calculateBookingQuote({ ...base, insurancePlan: candidate }).insuranceFee === Number(clientInsuranceFee)
+    );
+    if (!plan) {
+      throw new QuoteError(
+        QUOTE_ERROR_CODES.UNRESOLVED_OPTIONS,
+        'Gói bảo hiểm không khớp với giá hiện tại. Vui lòng tải lại trang và thử lại.'
+      );
+    }
+  }
+
+  let returnOnSite = selfReturn;
+  if (typeof returnOnSite !== 'boolean') {
+    if (base.pickupOption === 'delivery' && base.hasDeliveryLocation) {
+      const fee = Number(clientDeliveryFee);
+      if (fee === DELIVERY_FEE_PER_TRIP) returnOnSite = true;
+      else if (fee === DELIVERY_FEE_PER_TRIP * 2) returnOnSite = false;
+      else {
+        throw new QuoteError(
+          QUOTE_ERROR_CODES.UNRESOLVED_OPTIONS,
+          'Phí giao xe không khớp với giá hiện tại. Vui lòng tải lại trang và thử lại.'
+        );
+      }
+    } else {
+      returnOnSite = false;
+    }
+  }
+
+  return calculateBookingQuote({ ...base, insurancePlan: plan, selfReturn: returnOnSite });
 }

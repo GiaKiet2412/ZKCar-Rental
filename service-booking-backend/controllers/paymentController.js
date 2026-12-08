@@ -6,8 +6,8 @@ import { registerVnpayOrder, processVnpayCallback, ipnErrorResponse } from '../s
 export const createPaymentUrl = async (req, res) => {
   try {
     const { bookingId, amount, bankCode, paymentType } = req.body;
-    if (!bookingId || !amount) {
-      return res.status(400).json({ success: false, message: 'Thiếu thông tin bookingId hoặc amount' });
+    if (!bookingId) {
+      return res.status(400).json({ success: false, message: 'Thiếu thông tin bookingId' });
     }
 
     const booking = await Booking.findById(bookingId);
@@ -16,17 +16,24 @@ export const createPaymentUrl = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Booking không còn khả năng thanh toán' });
     }
 
-    const numericAmount = Number(amount);
+    // The payable amount comes from the stored booking, never from the client.
+    const normalizedPaymentType = paymentType === 'full' ? 'full' : 'hold';
+    const numericAmount = normalizedPaymentType === 'full'
+      ? booking.finalAmount + booking.depositAmount
+      : booking.holdFee;
     if (!Number.isSafeInteger(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({ success: false, message: 'Số tiền thanh toán không hợp lệ' });
+    }
+    if (amount !== undefined && amount !== null && Number(amount) !== numericAmount) {
+      return res.status(400).json({ success: false, message: 'Số tiền thanh toán không khớp với đơn đặt xe' });
     }
     const orderId = `${bookingId}_${Date.now()}`;
     const orderInfo = `Thanh toan thue xe ${bookingId}`;
     const paymentUrl = vnpayService.createPaymentUrl(req, orderId, numericAmount, orderInfo, bankCode);
 
-    booking.paymentType = paymentType || 'hold';
+    booking.paymentType = normalizedPaymentType;
     booking.paidAmount = numericAmount;
-    booking.remainingAmount = paymentType === 'full' ? 0 : booking.finalAmount + booking.depositAmount - booking.holdFee;
+    booking.remainingAmount = normalizedPaymentType === 'full' ? 0 : booking.finalAmount + booking.depositAmount - booking.holdFee;
     booking.vnpayOrderId = orderId;
     await booking.save();
     await registerVnpayOrder({ booking, orderId, amount: numericAmount });
