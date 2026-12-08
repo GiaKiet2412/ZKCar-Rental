@@ -14,6 +14,7 @@ import bookingRoutes from './routes/bookingRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import guestBookingRoutes from './routes/guestBookingRoutes.js';
 import adminUserRoutes from './routes/adminUserRoutes.js';
+import pricingRoutes from './routes/pricingRoutes.js';
 
 const app = express();
 
@@ -54,4 +55,5 @@ app.use('/api/bookings', bookingRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/guest-bookings', guestBookingRoutes);
 app.use('/api/admin/users', adminUserRoutes);
+app.use('/api/pricing', pricingRoutes);
 app.use('/uploads', express.static('uploads'));
