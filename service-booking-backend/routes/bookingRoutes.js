@@ -10,6 +10,7 @@ import {
   myBooking
 } from '../controllers/bookingController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
+import { enforceServerQuote } from '../middleware/enforceServerQuote.js';
 
 const router = express.Router();
 
@@ -21,7 +22,7 @@ router.patch('/:id/complete', protect, checkRole('admin'), completeBooking);
 
 // User routes - CHO PHÉP GUEST TẠO BOOKING
 router.get('/my-bookings', protect, myBooking);
-router.post('/', optionalAuth, createBooking);
+router.post('/', optionalAuth, enforceServerQuote, createBooking);
 router.get('/:id', optionalAuth, getBookingById);
 router.patch('/:id/cancel', protect, cancelBooking);
 

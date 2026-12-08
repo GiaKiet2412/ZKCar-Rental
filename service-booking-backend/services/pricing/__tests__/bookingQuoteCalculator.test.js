@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateBookingQuote,
+  resolveBookingQuote,
   calcDiscountRate,
   QuoteError,
   QUOTE_ERROR_CODES,
@@ -80,4 +81,63 @@ test('rejects invalid input with stable error codes', () => {
     (e) => e.code === QUOTE_ERROR_CODES.INVALID_TIME
   );
   assert.throws(() => quote(0), (e) => e instanceof QuoteError);
+});
+
+const resolveBase = (hours, extra = {}) => ({
+  pricePerHour: 100000,
+  pickupDate: new Date(start),
+  returnDate: new Date(start + hours * HOUR),
+  pickupOption: 'self',
+  hasDeliveryLocation: false,
+  ...extra,
+});
+
+test('resolveBookingQuote picks the plan matching the client fee but uses server amounts', () => {
+  for (const [plan, fee] of [['basic', 6720], ['standard', 7280], ['premium', 7840]]) {
+    const q = resolveBookingQuote(resolveBase(8, { clientInsuranceFee: fee }));
+    assert.equal(q.insurancePlan, plan);
+    assert.equal(q.insuranceFee, fee);
+    assert.equal(q.rentFee, 560000);
+  }
+});
+
+test('resolveBookingQuote rejects a tampered insurance fee', () => {
+  assert.throws(
+    () => resolveBookingQuote(resolveBase(8, { clientInsuranceFee: 0 })),
+    (e) => e.code === QUOTE_ERROR_CODES.UNRESOLVED_OPTIONS
+  );
+  assert.throws(
+    () => resolveBookingQuote(resolveBase(8)),
+    (e) => e.code === QUOTE_ERROR_CODES.UNRESOLVED_OPTIONS
+  );
+});
+
+test('resolveBookingQuote infers one-way or round-trip delivery from the client fee', () => {
+  const delivery = { pickupOption: 'delivery', hasDeliveryLocation: true, clientInsuranceFee: 7840 };
+  assert.equal(resolveBookingQuote(resolveBase(8, { ...delivery, clientDeliveryFee: 150000 })).deliveryFee, 150000);
+  assert.equal(resolveBookingQuote(resolveBase(8, { ...delivery, clientDeliveryFee: 300000 })).deliveryFee, 300000);
+  assert.throws(
+    () => resolveBookingQuote(resolveBase(8, { ...delivery, clientDeliveryFee: 0 })),
+    (e) => e.code === QUOTE_ERROR_CODES.UNRESOLVED_OPTIONS
+  );
+});
+
+test('resolveBookingQuote prefers explicit options and ignores client fees for them', () => {
+  const q = resolveBookingQuote(
+    resolveBase(8, {
+      pickupOption: 'delivery',
+      hasDeliveryLocation: true,
+      insurancePlan: 'basic',
+      selfReturn: true,
+      clientInsuranceFee: 1,
+      clientDeliveryFee: 1,
+    })
+  );
+  assert.equal(q.insurancePlan, 'basic');
+  assert.equal(q.deliveryFee, 150000);
+});
+
+test('resolveBookingQuote ignores the delivery fee when the customer picks up the car', () => {
+  const q = resolveBookingQuote(resolveBase(8, { clientInsuranceFee: 7840, clientDeliveryFee: 999 }));
+  assert.equal(q.deliveryFee, 0);
 });
