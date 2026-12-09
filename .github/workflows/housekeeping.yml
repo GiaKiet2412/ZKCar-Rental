@@ -1,14 +1,18 @@
 name: Repository housekeeping
 
 # Keeps the repository tidy so branches and pull requests do not pile up:
-# 1. A merged pull request deletes its own branch automatically.
-# 2. Every Monday, branches that are fully merged into main and have no open PR are deleted.
-# 3. On demand (Actions tab -> Run workflow), all open Dependabot PRs can be closed.
+# 1. After every push to main (i.e. after every merge), a sweep deletes leftover branches:
+#    - branches fully merged into main (merge commit),
+#    - branches whose tip is the head of a merged pull request (squash/rebase merge),
+#    - dependabot/* branches that no longer have an open pull request.
+#    Branches with an open pull request, or with commits that were never merged, are kept.
+# 2. The same sweep runs every Monday and on demand (Actions tab -> Run workflow).
+# 3. On demand, all open Dependabot PRs can also be closed.
 #    Dependabot re-opens a grouped security PR only if one is still needed.
 
 on:
-  pull_request:
-    types: [closed]
+  push:
+    branches: [main]
   schedule:
     - cron: "0 3 * * 1"
   workflow_dispatch:
@@ -22,46 +26,44 @@ permissions:
   contents: write
   pull-requests: write
 
+concurrency:
+  group: housekeeping
+  cancel-in-progress: false
+
 env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  delete-merged-pr-branch:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref != 'main'
+  sweep-branches:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete the merged branch
-        env:
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" \
-            && echo "Deleted branch ${HEAD_REF}" \
-            || echo "Branch ${HEAD_REF} was already deleted or could not be deleted"
-
-  sweep-merged-branches:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Delete branches already merged into main
+      - name: Delete leftover branches
         run: |
           set -uo pipefail
           open_heads="$(gh pr list --state open --limit 200 --json headRefName --jq '.[].headRefName')"
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/branches" --jq '.[].name' | while read -r branch; do
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/branches" --jq '.[] | "\(.name) \(.commit.sha)"' | while read -r branch tip; do
             [ "$branch" = "main" ] && continue
             if printf '%s\n' "$open_heads" | grep -Fxq -- "$branch"; then
               echo "Keeping $branch (has an open pull request)"
               continue
             fi
-            ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${branch}" --jq '.ahead_by' 2>/dev/null || echo unknown)"
-            if [ "$ahead" = "0" ]; then
-              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" && echo "Deleted merged branch $branch"
+            reason=""
+            case "$branch" in
+              dependabot/*) reason="Dependabot branch without an open pull request" ;;
+            esac
+            if [ -z "$reason" ]; then
+              ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${branch}" --jq '.ahead_by' 2>/dev/null || echo unknown)"
+              if [ "$ahead" = "0" ]; then reason="fully merged into main"; fi
+            fi
+            if [ -z "$reason" ]; then
+              merged_tips="$(gh pr list --state merged --head "$branch" --limit 20 --json headRefOid --jq '.[].headRefOid')"
+              if printf '%s\n' "$merged_tips" | grep -Fxq -- "$tip"; then reason="tip is the head of a merged pull request"; fi
+            fi
+            if [ -n "$reason" ]; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" && echo "Deleted $branch ($reason)"
             else
-              echo "Keeping $branch (commits not in main: $ahead)"
+              echo "Keeping $branch (has commits that were never merged)"
             fi
           done
 
