@@ -1,0 +1,78 @@
+name: Repository housekeeping
+
+# Keeps the repository tidy so branches and pull requests do not pile up:
+# 1. A merged pull request deletes its own branch automatically.
+# 2. Every Monday, branches that are fully merged into main and have no open PR are deleted.
+# 3. On demand (Actions tab -> Run workflow), all open Dependabot PRs can be closed.
+#    Dependabot re-opens a grouped security PR only if one is still needed.
+
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      close_dependabot_prs:
+        description: "Also close ALL open Dependabot pull requests"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  delete-merged-pr-branch:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref != 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the merged branch
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${HEAD_REF}" \
+            && echo "Deleted branch ${HEAD_REF}" \
+            || echo "Branch ${HEAD_REF} was already deleted or could not be deleted"
+
+  sweep-merged-branches:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete branches already merged into main
+        run: |
+          set -uo pipefail
+          open_heads="$(gh pr list --state open --limit 200 --json headRefName --jq '.[].headRefName')"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/branches" --jq '.[].name' | while read -r branch; do
+            [ "$branch" = "main" ] && continue
+            if printf '%s\n' "$open_heads" | grep -Fxq -- "$branch"; then
+              echo "Keeping $branch (has an open pull request)"
+              continue
+            fi
+            ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${branch}" --jq '.ahead_by' 2>/dev/null || echo unknown)"
+            if [ "$ahead" = "0" ]; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" && echo "Deleted merged branch $branch"
+            else
+              echo "Keeping $branch (commits not in main: $ahead)"
+            fi
+          done
+
+  close-dependabot-prs:
+    if: github.event_name == 'workflow_dispatch' && inputs.close_dependabot_prs == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close open Dependabot pull requests
+        run: |
+          set -uo pipefail
+          gh pr list --author "app/dependabot" --state open --limit 200 --json number --jq '.[].number' | while read -r number; do
+            gh pr close "$number" --delete-branch --comment "Closed by housekeeping workflow. Dependabot will open a grouped security pull request again if an update is still needed." \
+              && echo "Closed #$number"
+          done
