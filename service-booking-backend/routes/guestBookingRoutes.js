@@ -14,8 +14,30 @@ const otpLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Giới hạn số lần thử mã xác thực theo IP (ngoài giới hạn số lần nhập sai trên mỗi mã)
+const verifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: {
+    message: 'Quá nhiều lần thử mã xác thực từ IP này. Vui lòng thử lại sau 15 phút.'
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Giới hạn tra cứu chi tiết đơn để hạn chế dò tìm
+const detailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  message: {
+    message: 'Quá nhiều lần tra cứu từ IP này. Vui lòng thử lại sau 15 phút.'
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 router.post('/request-tracking', otpLimiter, sendTrackingCode);
-router.post('/verify-tracking', verifyTrackingCode);
-router.get('/:bookingId', getGuestBookingDetail);
+router.post('/verify-tracking', verifyLimiter, verifyTrackingCode);
+router.get('/:bookingId', detailLimiter, getGuestBookingDetail);
 
 export default router;

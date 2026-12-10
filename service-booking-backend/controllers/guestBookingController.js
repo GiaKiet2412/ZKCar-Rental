@@ -1,67 +1,20 @@
+import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
 import crypto from 'crypto';
 import emailService from '../services/emailService.js';
+import {
+  buildSearchQuery,
+  checkTrackingCode,
+  createTrackingKey,
+  validateEmail,
+  validatePhone,
+} from '../services/guest/guestLookup.js';
 
 const generateTrackingCode = () => {
   return crypto.randomBytes(4).toString('hex').toUpperCase();
 };
 
 const trackingCodes = new Map();
-
-// ===== VALIDATION FUNCTIONS =====
-const validateEmail = (email) => {
-  if (!email) return false;
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  return emailRegex.test(email.trim());
-};
-
-const validatePhone = (phone) => {
-  if (!phone) return false;
-  const cleanPhone = phone.replace(/\s+/g, '');
-  const phoneRegex = /^0\d{9}$/;
-  return phoneRegex.test(cleanPhone);
-};
-
-const normalizeInput = (input) => {
-  if (!input) return '';
-  return input.trim().toLowerCase().replace(/\s+/g, '');
-};
-
-const createTrackingKey = (email, phone) => {
-  const normalizedEmail = normalizeInput(email);
-  const normalizedPhone = normalizeInput(phone);
-  
-  if (normalizedEmail && normalizedPhone) {
-    return `both:${normalizedEmail}:${normalizedPhone}`;
-  } else if (normalizedEmail) {
-    return `email:${normalizedEmail}`;
-  } else if (normalizedPhone) {
-    return `phone:${normalizedPhone}`;
-  }
-  return '';
-};
-
-const buildSearchQuery = (email, phone) => {
-  const orConditions = [];
-  
-  if (email) {
-    const normalizedEmail = normalizeInput(email);
-    orConditions.push(
-      { 'customerInfo.email': { $regex: new RegExp(`^${normalizedEmail}$`, 'i') } },
-      { 'guestInfo.email': { $regex: new RegExp(`^${normalizedEmail}$`, 'i') } }
-    );
-  }
-  
-  if (phone) {
-    const normalizedPhone = normalizeInput(phone);
-    orConditions.push(
-      { 'customerInfo.phone': normalizedPhone },
-      { 'guestInfo.phone': normalizedPhone }
-    );
-  }
-  
-  return orConditions.length > 0 ? { $or: orConditions } : {};
-};
 
 export const sendTrackingCode = async (req, res) => {
   try {
@@ -165,6 +118,7 @@ export const sendTrackingCode = async (req, res) => {
       searchPhone: phone || null,
       expiresAt,
       bookingsFound: bookings.length,
+      attempts: 0,
       timeoutId
     });
 
@@ -211,7 +165,7 @@ export const verifyTrackingCode = async (req, res) => {
   try {
     const { email, phone, trackingCode } = req.body;
 
-    if (!trackingCode) {
+    if (!trackingCode || typeof trackingCode !== 'string') {
       return res.status(400).json({ 
         success: false,
         message: 'Vui lòng nhập mã xác thực' 
@@ -235,15 +189,16 @@ export const verifyTrackingCode = async (req, res) => {
     }
 
     const storedData = trackingCodes.get(trackingKey);
+    const check = checkTrackingCode(storedData, trackingCode);
 
-    if (!storedData) {
+    if (check.status === 'missing') {
       return res.status(400).json({ 
         success: false,
         message: 'Mã xác thực không hợp lệ hoặc đã hết hạn. Vui lòng yêu cầu mã mới.' 
       });
     }
 
-    if (storedData.expiresAt < new Date()) {
+    if (check.status === 'expired') {
       if (storedData.timeoutId) {
         clearTimeout(storedData.timeoutId);
       }
@@ -254,10 +209,21 @@ export const verifyTrackingCode = async (req, res) => {
       });
     }
 
-    if (storedData.code !== trackingCode.toUpperCase()) {
+    if (check.status === 'locked') {
+      if (storedData.timeoutId) {
+        clearTimeout(storedData.timeoutId);
+      }
+      trackingCodes.delete(trackingKey);
+      return res.status(429).json({ 
+        success: false,
+        message: 'Bạn đã nhập sai quá số lần cho phép. Vui lòng yêu cầu mã mới.' 
+      });
+    }
+
+    if (check.status === 'invalid') {
       return res.status(400).json({ 
         success: false,
-        message: 'Mã xác thực không đúng. Vui lòng kiểm tra lại.' 
+        message: `Mã xác thực không đúng. Bạn còn ${check.attemptsLeft} lần thử.` 
       });
     }
 
@@ -317,15 +283,39 @@ export const getGuestBookingDetail = async (req, res) => {
     const { bookingId } = req.params;
     const { email, phone } = req.query;
 
-    if (!email && !phone) {
+    const hasEmail = email !== undefined && email !== '';
+    const hasPhone = phone !== undefined && phone !== '';
+
+    if (!hasEmail && !hasPhone) {
       return res.status(400).json({ 
         success: false,
         message: 'Vui lòng cung cấp email hoặc số điện thoại để xác thực' 
       });
     }
 
+    if (hasEmail && !validateEmail(email)) {
+      return res.status(400).json({ 
+        success: false,
+        message: 'Email không hợp lệ' 
+      });
+    }
+
+    if (hasPhone && !validatePhone(phone)) {
+      return res.status(400).json({ 
+        success: false,
+        message: 'Số điện thoại không hợp lệ' 
+      });
+    }
+
+    if (!mongoose.isValidObjectId(bookingId)) {
+      return res.status(404).json({ 
+        success: false,
+        message: 'Không tìm thấy đơn đặt xe hoặc thông tin không khớp' 
+      });
+    }
+
     const query = { _id: bookingId };
-    const searchQuery = buildSearchQuery(email, phone);
+    const searchQuery = buildSearchQuery(hasEmail ? email : undefined, hasPhone ? phone : undefined);
     
     if (searchQuery.$or) {
       query.$or = searchQuery.$or;
