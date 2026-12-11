@@ -6,19 +6,30 @@ import {
   getPaymentInfo,
   refundPayment
 } from '../controllers/paymentController.js';
-import { protect, checkRole } from '../middleware/authMiddleware.js';
+import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
+import { requireBookingAccess } from '../middleware/bookingAccess.js';
 
 const router = express.Router();
 
-// Tạo URL thanh toán (user hoặc guest)
-router.post('/create-payment-url', createPaymentUrl);
+// Tạo URL thanh toán (user hoặc guest) - chỉ chủ đơn, guest có mã truy cập, hoặc admin
+router.post(
+  '/create-payment-url',
+  optionalAuth,
+  requireBookingAccess((req) => req.body?.bookingId),
+  createPaymentUrl
+);
 
-// VNPay callbacks
+// VNPay callbacks (server-to-server / redirect từ VNPay, không dùng mã truy cập)
 router.get('/vnpay-ipn', vnpayIPN); // Webhook từ VNPay
 router.get('/vnpay-return', vnpayReturn); // Return URL sau khi thanh toán
 
 // Lấy thông tin thanh toán
-router.get('/:bookingId', getPaymentInfo);
+router.get(
+  '/:bookingId',
+  optionalAuth,
+  requireBookingAccess((req) => req.params.bookingId),
+  getPaymentInfo
+);
 
 // Hoàn tiền (admin only)
 router.post('/:bookingId/refund', protect, checkRole('admin'), refundPayment);
