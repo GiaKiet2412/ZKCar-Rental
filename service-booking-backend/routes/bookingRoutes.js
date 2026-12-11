@@ -11,6 +11,7 @@ import {
 } from '../controllers/bookingController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
 import { enforceServerQuote } from '../middleware/enforceServerQuote.js';
+import { issueBookingAccessToken, requireBookingAccess } from '../middleware/bookingAccess.js';
 
 const router = express.Router();
 
@@ -22,8 +23,8 @@ router.patch('/:id/complete', protect, checkRole('admin'), completeBooking);
 
 // User routes - CHO PHÉP GUEST TẠO BOOKING
 router.get('/my-bookings', protect, myBooking);
-router.post('/', optionalAuth, enforceServerQuote, createBooking);
-router.get('/:id', optionalAuth, getBookingById);
+router.post('/', optionalAuth, enforceServerQuote, issueBookingAccessToken, createBooking);
+router.get('/:id', optionalAuth, requireBookingAccess((req) => req.params.id), getBookingById);
 router.patch('/:id/cancel', protect, cancelBooking);
 
 export default router;

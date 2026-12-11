@@ -4,6 +4,24 @@ const API = axios.create({
   baseURL: process.env.REACT_APP_API_URL || 'http://localhost:5000',
 });
 
+// Mã truy cập đơn của khách vãng lai: server trả về một lần khi tạo booking, lưu theo từng booking.
+const BOOKING_TOKEN_PREFIX = 'bookingToken:';
+
+const extractBookingId = (req) => {
+  const url = req.url || '';
+  const match = url.match(/api\/(?:bookings|payment)\/([0-9a-fA-F]{24})/);
+  if (match) return match[1];
+  if (url.includes('create-payment-url')) {
+    try {
+      const data = typeof req.data === 'string' ? JSON.parse(req.data) : req.data;
+      return data?.bookingId || null;
+    } catch (e) {
+      return null;
+    }
+  }
+  return null;
+};
+
 API.interceptors.request.use((req) => {
   const adminInfo = JSON.parse(localStorage.getItem('adminInfo'));
   const userInfo = JSON.parse(localStorage.getItem('userInfo'));
@@ -16,7 +34,31 @@ API.interceptors.request.use((req) => {
     req.headers.Authorization = `Bearer ${token}`;
   }
 
+  // Gửi kèm mã truy cập đơn (nếu có) cho các request đọc/thanh toán một booking
+  try {
+    const bookingId = extractBookingId(req);
+    const bookingToken = bookingId ? localStorage.getItem(`${BOOKING_TOKEN_PREFIX}${bookingId}`) : null;
+    if (bookingToken) {
+      req.headers['x-booking-token'] = bookingToken;
+    }
+  } catch (e) {
+    // localStorage không khả dụng: bỏ qua
+  }
+
   return req;
+});
+
+// Lưu mã truy cập khi server trả về sau khi khách vãng lai tạo booking
+API.interceptors.response.use((res) => {
+  try {
+    const { accessToken, booking } = res.data || {};
+    if (accessToken && booking?._id) {
+      localStorage.setItem(`${BOOKING_TOKEN_PREFIX}${booking._id}`, accessToken);
+    }
+  } catch (e) {
+    // localStorage không khả dụng: bỏ qua
+  }
+  return res;
 });
 
 export default API;
