@@ -1,27 +1,31 @@
 import express from 'express';
-import sgMail from '@sendgrid/mail';
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import EmailVerification from "../models/EmailVerification.js";
 import { protect } from '../middleware/authMiddleware.js';
+import { sendMail, isMailerConfigured } from '../services/mailer.js';
 
 const router = express.Router();
 
-// Initialize SendGrid
-if (process.env.SENDGRID_API_KEY) {
-  sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-  console.log(' SendGrid API initialized for auth routes');
-} else {
-  console.warn(' SendGrid API key not found for auth routes');
+if (!isMailerConfigured()) {
+  console.warn(' Brevo email not configured for auth routes (BREVO_API_KEY / EMAIL_FROM)');
 }
 
 // Gửi mã OTP
 router.post("/send-otp", async (req, res) => {
   const { email } = req.body;
   
-  if (!email) {
+  if (!email || typeof email !== 'string') {
     return res.status(400).json({ message: "Email là bắt buộc" });
+  }
+
+  // Kiểm tra dịch vụ email đã được cấu hình trước khi tạo mã
+  if (!isMailerConfigured()) {
+    console.error('Brevo email not configured');
+    return res.status(500).json({ 
+      message: "Dịch vụ email chưa được cấu hình. Vui lòng liên hệ quản trị viên." 
+    });
   }
 
   try {
@@ -31,22 +35,8 @@ router.post("/send-otp", async (req, res) => {
     await EmailVerification.deleteOne({ email });
     await EmailVerification.create({ email, otp, expiresAt });
 
-    // Kiểm tra SendGrid có được config không
-    if (!process.env.SENDGRID_API_KEY || !process.env.EMAIL_FROM) {
-      console.error('SendGrid not configured');
-      return res.status(500).json({ 
-        message: "Dịch vụ email chưa được cấu hình. Vui lòng liên hệ quản trị viên." 
-      });
-    }
-
-    const msg = {
-      to: email,
-      from: {
-        email: process.env.EMAIL_FROM,
-        name: 'KIETCAR - Thuê Xe Tự Lái'
-      },
-      subject: "Mã xác nhận đăng ký tài khoản - KIETCAR",
-      text: `Xin chào,
+    const subject = "Mã xác nhận đăng ký tài khoản - KIETCAR";
+    const text = `Xin chào,
 
       Cảm ơn bạn đã đăng ký tài khoản tại KIETCAR. 
 
@@ -58,8 +48,8 @@ router.post("/send-otp", async (req, res) => {
 
       ---
       KIETCAR - Thuê Xe Điện Tự Lái
-      Website: ${process.env.CLIENT_URL}`,
-      html: `
+      Website: ${process.env.CLIENT_URL}`;
+    const html = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 10px;">
           <div style="text-align: center; margin-bottom: 30px;">
             <h1 style="color: #16a34a; margin: 0;">KIETCAR</h1>
@@ -96,18 +86,19 @@ router.post("/send-otp", async (req, res) => {
             </p>
           </div>
         </div>
-      `
-    };
+      `;
 
-    await sgMail.send(msg);
+    await sendMail({ to: email, subject, text, html });
     console.log(` OTP sent to ${email}`);
 
     res.json({ message: "Đã gửi mã xác nhận đến email của bạn" });
   } catch (error) {
-    console.error('Error sending OTP:', error);
-    if (error.response) {
-      console.error('SendGrid error:', error.response.body);
+    console.error('Error sending OTP:', error.message);
+    if (error.details) {
+      console.error('Brevo error details:', error.details);
     }
+    // Gửi thất bại thì xóa mã đã tạo để không để lại bản ghi xác minh cho email chưa nhận được mã
+    await EmailVerification.deleteOne({ email }).catch(() => {});
     res.status(500).json({ 
       message: "Lỗi khi gửi mã OTP. Vui lòng kiểm tra lại email hoặc thử lại sau." 
     });
