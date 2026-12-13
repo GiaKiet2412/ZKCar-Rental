@@ -1,8 +1,9 @@
 import Booking from '../models/Booking.js';
 import vnpayService from '../services/vnpayService.js';
 import { registerVnpayOrder, processVnpayCallback, ipnErrorResponse } from '../services/vnpayCallbackService.js';
+import { isMockPaymentEnabled, buildMockPaymentUrl } from '../services/mockPayment.js';
 
-// Tạo URL thanh toán VNPay
+// Tạo URL thanh toán VNPay (hoặc URL cổng giả lập khi PAYMENT_PROVIDER=mock)
 export const createPaymentUrl = async (req, res) => {
   try {
     const { bookingId, amount, bankCode, paymentType } = req.body;
@@ -29,7 +30,9 @@ export const createPaymentUrl = async (req, res) => {
     }
     const orderId = `${bookingId}_${Date.now()}`;
     const orderInfo = `Thanh toan thue xe ${bookingId}`;
-    const paymentUrl = vnpayService.createPaymentUrl(req, orderId, numericAmount, orderInfo, bankCode);
+    const paymentUrl = isMockPaymentEnabled()
+      ? buildMockPaymentUrl({ clientUrl: process.env.CLIENT_URL, bookingId, orderId, amount: numericAmount })
+      : vnpayService.createPaymentUrl(req, orderId, numericAmount, orderInfo, bankCode);
 
     booking.paymentType = normalizedPaymentType;
     booking.paidAmount = numericAmount;

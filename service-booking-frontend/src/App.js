@@ -27,6 +27,7 @@ import PaymentPage from "./pages/user/PaymentPage";
 import PaymentSuccess from "./pages/user/PaymentSuccess";
 import PaymentFailed from "./pages/user/PaymentFailed";
 import PaymentReturn from "./pages/user/PaymentReturn";
+import MockPayment from "./pages/user/MockPayment";
 import Profile from "./pages/user/Profile";
 import GuestTrackingPage from "./pages/user/GuestTrackingPage";
 
@@ -63,6 +64,7 @@ function App() {
                 <Route path="/booking/:bookingId" element={<BookingDetail />} />
                 <Route path="/payment/success" element={<PaymentSuccess />} />
                 <Route path="/payment/failed" element={<PaymentFailed />} />  
+                <Route path="/payment/mock" element={<MockPayment />} />
                 <Route path="/payment/:bookingId" element={<PaymentPage />} />
                 <Route path="/payment/vnpay-return" element={<PaymentReturn />} />
               </Routes>

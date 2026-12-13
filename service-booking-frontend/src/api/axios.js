@@ -7,17 +7,25 @@ const API = axios.create({
 // Mã truy cập đơn của khách vãng lai: server trả về một lần khi tạo booking, lưu theo từng booking.
 const BOOKING_TOKEN_PREFIX = 'bookingToken:';
 
+const readBody = (req) => {
+  try {
+    return typeof req.data === 'string' ? JSON.parse(req.data) : req.data;
+  } catch (e) {
+    return null;
+  }
+};
+
 const extractBookingId = (req) => {
   const url = req.url || '';
   const match = url.match(/api\/(?:bookings|payment)\/([0-9a-fA-F]{24})/);
   if (match) return match[1];
   if (url.includes('create-payment-url')) {
-    try {
-      const data = typeof req.data === 'string' ? JSON.parse(req.data) : req.data;
-      return data?.bookingId || null;
-    } catch (e) {
-      return null;
-    }
+    return readBody(req)?.bookingId || null;
+  }
+  if (url.includes('payment/mock/complete')) {
+    // Mã giao dịch có dạng <bookingId>_<timestamp>
+    const orderId = readBody(req)?.orderId;
+    return typeof orderId === 'string' ? orderId.split('_')[0] : null;
   }
   return null;
 };
