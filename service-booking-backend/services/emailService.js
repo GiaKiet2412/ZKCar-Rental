@@ -1,32 +1,20 @@
-import sgMail from '@sendgrid/mail';
 import { formatCurrencyVN } from '../utils/formatUtils.js';
 import moment from 'moment-timezone';
 import dotenv from 'dotenv';
+import { sendMail, isMailerConfigured } from './mailer.js';
 dotenv.config();
 
 class EmailService {
   constructor() {
-    // Kiểm tra credentials
-    if (!process.env.SENDGRID_API_KEY) {
-      console.warn(' SendGrid API key not configured');
+    // Kiểm tra credentials (Brevo: BREVO_API_KEY + EMAIL_FROM)
+    if (!isMailerConfigured()) {
+      console.warn(' Brevo email not configured (BREVO_API_KEY / EMAIL_FROM)');
       this.isConfigured = false;
       return;
     }
 
-    if (!process.env.EMAIL_FROM) {
-      console.warn(' EMAIL_FROM not configured');
-      this.isConfigured = false;
-      return;
-    }
-
-    try {
-      sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-      this.isConfigured = true;
-      console.log(' SendGrid email service ready');
-    } catch (error) {
-      console.error(' SendGrid initialization failed:', error.message);
-      this.isConfigured = false;
-    }
+    this.isConfigured = true;
+    console.log(' Brevo email service ready');
   }
 
   // Format ngày giờ
@@ -46,11 +34,6 @@ class EmailService {
 
     try {
       const msg = {
-        to: email,
-        from: {
-          email: process.env.EMAIL_FROM,
-          name: 'KIETCAR - Thuê Xe Tự Lái'
-        },
         subject: 'Mã xác thực tra cứu đơn hàng - KIETCAR',
         text: `Xin chào,
 
@@ -159,14 +142,14 @@ class EmailService {
         `,
       };
 
-      const result = await sgMail.send(msg);
-      console.log(` Tracking code sent to ${email}. StatusCode: ${result[0].statusCode}`);
-      
-      return { success: true, messageId: result[0].headers['x-message-id'] };
+      const result = await sendMail({ to: email, subject: msg.subject, text: msg.text, html: msg.html });
+      console.log(` Tracking code sent to ${email}. MessageId: ${result.messageId}`);
+
+      return { success: true, messageId: result.messageId };
     } catch (error) {
       console.error(' Error sending tracking code:', error.message);
-      if (error.response) {
-        console.error('SendGrid error details:', error.response.body);
+      if (error.details) {
+        console.error('Brevo error details:', error.details);
       }
       throw new Error(`Failed to send email: ${error.message}`);
     }
@@ -195,12 +178,14 @@ class EmailService {
       const vehicleName = booking.vehicle?.name || 'Xe đã đặt';
       const bookingCode = booking._id.toString().slice(-8).toUpperCase();
 
+      // Đơn của tài khoản: mở trang chi tiết. Đơn khách vãng lai: trang chi tiết cần mã truy cập riêng
+      // (chỉ lưu trong trình duyệt đặt xe), nên email dẫn đến trang tra cứu bằng email.
+      const detailLink = booking.user
+        ? `${process.env.CLIENT_URL}/booking/${booking._id}`
+        : `${process.env.CLIENT_URL}/guest-tracking`;
+      const detailLabel = booking.user ? 'Xem chi tiết đơn hàng' : 'Tra cứu đơn hàng';
+
       const msg = {
-        to: recipientEmail,
-        from: {
-          email: process.env.EMAIL_FROM,
-          name: 'KIETCAR - Thuê Xe Tự Lái'
-        },
         subject: `Xác nhận đặt xe thành công - Mã ${bookingCode}`,
         html: `
           <!DOCTYPE html>
@@ -297,8 +282,8 @@ class EmailService {
                 </div>
 
                 <div style="text-align: center; margin: 30px 0;">
-                  <a href="${process.env.CLIENT_URL}/booking/${booking._id}" class="button">
-                    Xem chi tiết đơn hàng
+                  <a href="${detailLink}" class="button">
+                    ${detailLabel}
                   </a>
                 </div>
 
@@ -324,14 +309,14 @@ class EmailService {
         `,
       };
 
-      const result = await sgMail.send(msg);
+      const result = await sendMail({ to: recipientEmail, subject: msg.subject, html: msg.html });
       console.log(` Booking confirmation sent to ${recipientEmail}`);
       
-      return { success: true, messageId: result[0].headers['x-message-id'] };
+      return { success: true, messageId: result.messageId };
     } catch (error) {
       console.error(' Error sending booking confirmation:', error.message);
-      if (error.response) {
-        console.error('SendGrid error details:', error.response.body);
+      if (error.details) {
+        console.error('Brevo error details:', error.details);
       }
       throw error;
     }
@@ -354,11 +339,6 @@ class EmailService {
       const bookingCode = booking._id.toString().slice(-8).toUpperCase();
 
       const msg = {
-        to: recipientEmail,
-        from: {
-          email: process.env.EMAIL_FROM,
-          name: 'KIETCAR - Thuê Xe Tự Lái'
-        },
         subject: `Đơn đặt xe đã bị hủy - Mã ${bookingCode}`,
         html: `
           <!DOCTYPE html>
@@ -416,14 +396,14 @@ class EmailService {
         `,
       };
 
-      const result = await sgMail.send(msg);
+      const result = await sendMail({ to: recipientEmail, subject: msg.subject, html: msg.html });
       console.log(` Cancellation email sent to ${recipientEmail}`);
       
-      return { success: true, messageId: result[0].headers['x-message-id'] };
+      return { success: true, messageId: result.messageId };
     } catch (error) {
       console.error(' Error sending cancellation email:', error.message);
-      if (error.response) {
-        console.error('SendGrid error details:', error.response.body);
+      if (error.details) {
+        console.error('Brevo error details:', error.details);
       }
       throw error;
     }

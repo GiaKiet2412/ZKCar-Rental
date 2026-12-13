@@ -62,3 +62,12 @@ jobs:
           node --check services/vnpayService.js
           node --check services/coupon/__tests__/couponReservation.integration.test.js
           node --check services/payment/__tests__/vnpayCallback.integration.test.js
+          node --check controllers/guestBookingController.js
+          node --check routes/guestBookingRoutes.js
+          node --check routes/authRoutes.js
+          node --check routes/bookingRoutes.js
+          node --check routes/paymentRoutes.js
+          node --check middleware/bookingAccess.js
+          node --check middleware/enforceServerQuote.js
+          node --check services/emailService.js
+          node --check services/mailer.js
