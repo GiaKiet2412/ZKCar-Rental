@@ -24,8 +24,19 @@ class EmailService {
     return vnTime.format('HH:mm, DD/MM/YYYY');
   }
 
+  // Liên kết tra cứu mang sẵn thông tin tra cứu và mã xác thực để trang tự xác thực, không phải nhập lại
+  // và không gửi thêm mã mới. lookup = { email, phone } là thông tin khách đã dùng để yêu cầu mã.
+  buildTrackingLink(recipientEmail, trackingCode, lookup = {}) {
+    const params = new URLSearchParams();
+    const lookupEmail = lookup.email || (lookup.phone ? '' : recipientEmail);
+    if (lookupEmail) params.set('email', lookupEmail);
+    if (lookup.phone) params.set('phone', lookup.phone);
+    params.set('code', trackingCode);
+    return `${process.env.CLIENT_URL}/guest-tracking?${params.toString()}`;
+  }
+
   // GỬI MÃ TRACKING CHO GUEST
-  async sendTrackingCode(email, trackingCode, bookingsCount) {
+  async sendTrackingCode(email, trackingCode, bookingsCount, lookup = {}) {
     if (!this.isConfigured) {
       const errorMsg = 'Email service not configured';
       console.error('', errorMsg);
@@ -33,6 +44,9 @@ class EmailService {
     }
 
     try {
+      const trackingLink = this.buildTrackingLink(email, trackingCode, lookup);
+      const trackingLinkHtml = trackingLink.replace(/&/g, '&amp;');
+
       const msg = {
         subject: 'Mã xác thực tra cứu đơn hàng - KIETCAR',
         text: `Xin chào,
@@ -44,13 +58,12 @@ class EmailService {
         Mã có hiệu lực trong 10 phút.
 
         Cách sử dụng:
-        1. Truy cập trang tra cứu đơn hàng
-        2. Nhập email và mã xác thực ${trackingCode}
-        3. Nhấn "Xác thực" để xem danh sách đơn hàng
+        1. Bấm vào liên kết bên dưới. Mã xác thực được điền sẵn và danh sách đơn hàng sẽ hiện ngay.
+        2. Hoặc nhập thủ công mã ${trackingCode} tại trang tra cứu (bước nhập mã xác thực).
 
-        Tra cứu ngay: ${process.env.CLIENT_URL}/guest-tracking
+        Tra cứu ngay: ${trackingLink}
 
-        Lưu ý: Mã xác thực chỉ có hiệu lực trong 10 phút. Không chia sẻ mã này với bất kỳ ai.
+        Lưu ý: Mã xác thực chỉ có hiệu lực trong 10 phút. Không chia sẻ email hoặc liên kết này với bất kỳ ai.
 
         ---
         KIETCAR - Thuê Xe Điện Tự Lái
@@ -104,15 +117,14 @@ class EmailService {
                 <div class="info-box">
                   <strong>Cách sử dụng mã xác thực:</strong>
                   <ul>
-                    <li>Truy cập trang tra cứu đơn hàng</li>
-                    <li>Nhập email và mã xác thực <strong>${trackingCode}</strong></li>
-                    <li>Nhấn "Xác thực" để xem danh sách đơn hàng</li>
+                    <li>Bấm nút <strong>Tra cứu đơn hàng ngay</strong> bên dưới: mã được điền sẵn và danh sách đơn hàng hiện ngay, không cần gửi lại mã</li>
+                    <li>Hoặc nhập thủ công mã <strong>${trackingCode}</strong> tại bước nhập mã xác thực trên trang tra cứu</li>
                     <li>Chọn đơn hàng cần xem chi tiết</li>
                   </ul>
                 </div>
 
                 <div style="text-align: center;">
-                  <a href="${process.env.CLIENT_URL}/guest-tracking" class="button">
+                  <a href="${trackingLinkHtml}" class="button">
                     Tra Cứu Đơn Hàng Ngay
                   </a>
                 </div>
@@ -121,7 +133,7 @@ class EmailService {
                   <p style="margin: 0; color: #92400e; font-weight: 600;">Lưu ý quan trọng:</p>
                   <p style="margin: 8px 0 0 0; color: #92400e;">
                     Mã xác thực chỉ có hiệu lực trong 10 phút<br>
-                    Không chia sẻ mã này với bất kỳ ai<br>
+                    Không chia sẻ email hoặc liên kết này với bất kỳ ai<br>
                     Nếu bạn không yêu cầu tra cứu, vui lòng bỏ qua email này
                   </p>
                 </div>
