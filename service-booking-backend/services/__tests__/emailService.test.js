@@ -46,6 +46,35 @@ test('tracking code email is sent through Brevo with the code in the content', a
   assert.ok(calls[0].body.textContent.includes('ABCD1234'));
 });
 
+test('tracking email button carries the lookup and the code so the page verifies without a second email', async () => {
+  const calls = mockFetch(ok);
+  await emailService.sendTrackingCode('guest@example.com', 'ABCD1234', 2, { email: 'guest@example.com' });
+  const html = calls[0].body.htmlContent;
+  const text = calls[0].body.textContent;
+  const expected = 'https://client.example/guest-tracking?email=guest%40example.com&code=ABCD1234';
+  assert.ok(text.includes(expected));
+  assert.ok(html.includes(expected.replace(/&/g, '&amp;')));
+});
+
+test('the tracking link uses the phone the guest searched with, not the recipient email', async () => {
+  const calls = mockFetch(ok);
+  await emailService.sendTrackingCode('found@example.com', 'ABCD1234', 1, { phone: '0901234567' });
+  const text = calls[0].body.textContent;
+  assert.ok(text.includes('https://client.example/guest-tracking?phone=0901234567&code=ABCD1234'));
+  assert.equal(text.includes('email='), false);
+
+  const both = mockFetch(ok);
+  await emailService.sendTrackingCode('a@b.co', 'ABCD1234', 1, { email: 'a@b.co', phone: '0901234567' });
+  assert.ok(both[0].body.textContent.includes('email=a%40b.co&phone=0901234567&code=ABCD1234'));
+});
+
+test('without lookup information the link falls back to the recipient email', () => {
+  assert.equal(
+    emailService.buildTrackingLink('guest@example.com', 'ABCD1234'),
+    'https://client.example/guest-tracking?email=guest%40example.com&code=ABCD1234'
+  );
+});
+
 test('booking confirmation for a guest links to the tracking page, not to a booking id page', async () => {
   const calls = mockFetch(ok);
   await emailService.sendBookingConfirmation(

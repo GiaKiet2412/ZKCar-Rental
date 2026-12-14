@@ -1,12 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Mail, Phone, Key, Search, AlertCircle, CheckCircle, Clock } from 'lucide-react';
 import { getImageUrl } from '../../utils/imageUtils';
 import API from '../../api/axios';
 import Header from "../../components/user/Header";
 
 const GuestTrackingPage = () => {
+  const [searchParams] = useSearchParams();
+  // Liên kết từ email: /guest-tracking?email=...&phone=...&code=... → tự xác thực, không gửi thêm mã
+  const linkEmail = searchParams.get('email') || '';
+  const linkPhone = searchParams.get('phone') || '';
+  const linkCode = (searchParams.get('code') || '').toUpperCase();
+  const hasEmailLink = Boolean((linkEmail || linkPhone) && linkCode);
+  const autoVerifyStarted = useRef(false);
+
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [autoVerifying, setAutoVerifying] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   
@@ -26,6 +36,9 @@ const GuestTrackingPage = () => {
   const [recipientEmail, setRecipientEmail] = useState('');
 
   useEffect(() => {
+    // Khi mở từ liên kết trong email thì ưu tiên xác thực bằng mã trong liên kết
+    if (hasEmailLink) return;
+
     const guestEmail = sessionStorage.getItem('guestEmail');
     const guestPhone = sessionStorage.getItem('guestPhone');
     const verifiedBookings = sessionStorage.getItem('guestBookings');
@@ -49,6 +62,23 @@ const GuestTrackingPage = () => {
         sessionStorage.removeItem('guestBookings');
       }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!hasEmailLink || autoVerifyStarted.current) return;
+    autoVerifyStarted.current = true;
+
+    // Gỡ mã khỏi thanh địa chỉ và lịch sử trình duyệt ngay sau khi đọc
+    window.history.replaceState({}, '', window.location.pathname);
+
+    setFormData({ email: linkEmail, phone: linkPhone, trackingCode: linkCode });
+    setRequestedWith({ email: linkEmail, phone: linkPhone });
+    setRecipientEmail(linkEmail);
+    setStep(2);
+    setAutoVerifying(true);
+    verifyWith({ email: linkEmail, phone: linkPhone, code: linkCode }).finally(() => setAutoVerifying(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleInputChange = (e) => {
@@ -80,8 +110,6 @@ const GuestTrackingPage = () => {
         phone: formData.phone || null
       });
 
-      console.log('Response:', res.data);
-
       // Check for success in response
       if (res.data.success) {
         setSuccess(res.data.message);
@@ -104,30 +132,24 @@ const GuestTrackingPage = () => {
     }
   };
 
-  const handleVerifyCode = async (e) => {
-    e.preventDefault();
-
-    if (!formData.trackingCode) {
-      setError('Vui lòng nhập mã xác thực');
-      return;
-    }
-
+  // Xác thực mã với thông tin tra cứu được truyền rõ ràng (dùng cho cả nhập tay và liên kết trong email)
+  const verifyWith = async ({ email, phone, code }) => {
     try {
       setLoading(true);
       setError('');
 
       const res = await API.post('/api/guest-bookings/verify-tracking', {
-        email: requestedWith.email || null,
-        phone: requestedWith.phone || null,
-        trackingCode: formData.trackingCode.toUpperCase()
+        email: email || null,
+        phone: phone || null,
+        trackingCode: String(code).toUpperCase()
       });
 
       if (res.data.success) {
         setBookings(res.data.bookings);
         setSuccess('Xác thực thành công!');
         
-        sessionStorage.setItem('guestEmail', requestedWith.email || '');
-        sessionStorage.setItem('guestPhone', requestedWith.phone || '');
+        sessionStorage.setItem('guestEmail', email || '');
+        sessionStorage.setItem('guestPhone', phone || '');
         sessionStorage.setItem('guestBookings', JSON.stringify(res.data.bookings));
         sessionStorage.setItem('guestSessionExpiry', Date.now() + 30 * 60 * 1000);
       } else {
@@ -139,6 +161,21 @@ const GuestTrackingPage = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleVerifyCode = async (e) => {
+    e.preventDefault();
+
+    if (!formData.trackingCode) {
+      setError('Vui lòng nhập mã xác thực');
+      return;
+    }
+
+    await verifyWith({
+      email: requestedWith.email,
+      phone: requestedWith.phone,
+      code: formData.trackingCode
+    });
   };
 
   const handleViewBooking = (bookingId) => {
@@ -215,6 +252,12 @@ const GuestTrackingPage = () => {
               </div>
               <span className="text-sm font-medium hidden sm:inline">Xác thực</span>
             </div>
+          </div>
+        )}
+
+        {autoVerifying && (
+          <div className="mb-6 bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-800">
+            Đang xác thực liên kết trong email của bạn...
           </div>
         )}
 
@@ -302,9 +345,11 @@ const GuestTrackingPage = () => {
           <div className="bg-white rounded-2xl shadow-sm p-8 border border-gray-100">
             <div className="mb-6 text-center">
               <p className="text-gray-700 mb-2">
-                Mã xác thực đã được gửi đến email <strong className="text-green-600">{recipientEmail}</strong>
+                Mã xác thực đã được gửi đến email <strong className="text-green-600">{recipientEmail || 'đã đăng ký của bạn'}</strong>
               </p>
-              <p className="text-sm text-gray-500">Tìm thấy <strong>{bookingsFound}</strong> đơn hàng</p>
+              {bookingsFound > 0 && (
+                <p className="text-sm text-gray-500">Tìm thấy <strong>{bookingsFound}</strong> đơn hàng</p>
+              )}
               <div className="mt-3 text-xs text-gray-500 bg-gray-50 rounded p-2">
                 Tra cứu bằng: {requestedWith.email && <span className="font-medium">Email: {requestedWith.email}</span>}
                 {requestedWith.email && requestedWith.phone && <span> | </span>}
