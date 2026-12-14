@@ -124,7 +124,8 @@ export const sendTrackingCode = async (req, res) => {
 
     // Send email
     try {
-      const result = await emailService.sendTrackingCode(recipientEmail, trackingCode, bookings.length);
+      // lookup: thông tin khách đã dùng để yêu cầu mã, để liên kết trong email tự xác thực đúng khóa tra cứu
+      const result = await emailService.sendTrackingCode(recipientEmail, trackingCode, bookings.length, { email, phone });
       
       console.log(` Tracking code ${trackingCode} sent successfully to ${recipientEmail}`);
       
