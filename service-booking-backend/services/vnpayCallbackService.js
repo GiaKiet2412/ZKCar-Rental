@@ -158,6 +158,13 @@ export const processVnpayCallback = async ({
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
 
+    // Các trường tiền của đơn phải phản ánh lệnh thanh toán thực sự đã được trả (currentEvent.amount),
+    // không phải lệnh được tạo gần nhất: khách có thể tạo nhiều lệnh (giữ chỗ / trả đủ) cho cùng một đơn.
+    const fullAmount = (current.finalAmount || 0) + (current.depositAmount || 0);
+    current.paidAmount = currentEvent.amount;
+    current.remainingAmount = Math.max(fullAmount - currentEvent.amount, 0);
+    current.paymentType = current.remainingAmount === 0 ? 'full' : 'hold';
+
     current.paymentStatus = 'paid';
     current.status = 'confirmed';
     current.vnpayOrderId = orderId;
