@@ -11,7 +11,7 @@ const GuestTrackingPage = () => {
   const linkEmail = searchParams.get('email') || '';
   const linkPhone = searchParams.get('phone') || '';
   const linkCode = (searchParams.get('code') || '').toUpperCase();
-  const hasEmailLink = Boolean((linkEmail || linkPhone) && linkCode);
+  const hasEmailLink = Boolean(linkEmail && linkCode);
   const autoVerifyStarted = useRef(false);
 
   const [step, setStep] = useState(1);
@@ -90,8 +90,8 @@ const GuestTrackingPage = () => {
   const handleRequestCode = async (e) => {
     e.preventDefault();
     
-    if (!formData.email && !formData.phone) {
-      setError('Vui lòng nhập email hoặc số điện thoại');
+    if (!formData.email) {
+      setError('Vui lòng nhập email để tra cứu');
       return;
     }
 
@@ -285,7 +285,7 @@ const GuestTrackingPage = () => {
             <div className="space-y-6">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Email
+                  Email <span className="text-red-500">*</span>
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
@@ -300,10 +300,8 @@ const GuestTrackingPage = () => {
                 </div>
               </div>
 
-              <div className="text-center text-gray-500 text-sm">hoặc</div>
-
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">Số điện thoại</label>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Số điện thoại (không bắt buộc)</label>
                 <div className="relative">
                   <Phone className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
                   <input
@@ -316,7 +314,7 @@ const GuestTrackingPage = () => {
                   />
                 </div>
                 <p className="text-xs text-gray-500 mt-1">
-                  Nếu chỉ nhập số điện thoại, mã xác thực sẽ được gửi đến email đã đăng ký
+                  Nếu nhập thêm, chỉ hiển thị các đơn khớp cả email và số điện thoại. Mã xác thực luôn gửi đến email bạn nhập.
                 </p>
               </div>
 
