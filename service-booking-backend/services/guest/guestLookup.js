@@ -36,29 +36,33 @@ export const createTrackingKey = (email, phone) => {
   return '';
 };
 
-// Email is matched case-insensitively but literally: user input is escaped so characters such as
-// ".*" can never act as a wildcard. Empty or non-string inputs add no condition.
+// Tra cứu khách vãng lai luôn cần email: số điện thoại trên đơn khách vãng lai không được xác minh nên
+// không thể dùng riêng để quyết định ai nhận mã hay xem được đơn nào. Không có email hợp lệ → trả {}
+// (người gọi phải coi là thông tin không hợp lệ). Có thêm số điện thoại thì đơn phải khớp CẢ HAI ($and).
+// Email được so khớp không phân biệt hoa thường nhưng theo đúng ký tự: dữ liệu nhập được escape nên
+// các ký tự như ".*" không bao giờ trở thành wildcard.
 export const buildSearchQuery = (email, phone) => {
-  const orConditions = [];
-
   const normalizedEmail = normalizeInput(email);
-  if (normalizedEmail) {
-    const exactEmail = new RegExp(`^${escapeRegExp(normalizedEmail)}$`, 'i');
-    orConditions.push(
-      { 'customerInfo.email': { $regex: exactEmail } },
-      { 'guestInfo.email': { $regex: exactEmail } }
-    );
-  }
+  if (!normalizedEmail) return {};
+
+  const exactEmail = new RegExp(`^${escapeRegExp(normalizedEmail)}$`, 'i');
+  const conditions = [
+    {
+      $or: [
+        { 'customerInfo.email': { $regex: exactEmail } },
+        { 'guestInfo.email': { $regex: exactEmail } },
+      ],
+    },
+  ];
 
   const normalizedPhone = normalizeInput(phone);
   if (normalizedPhone) {
-    orConditions.push(
-      { 'customerInfo.phone': normalizedPhone },
-      { 'guestInfo.phone': normalizedPhone }
-    );
+    conditions.push({
+      $or: [{ 'customerInfo.phone': normalizedPhone }, { 'guestInfo.phone': normalizedPhone }],
+    });
   }
 
-  return orConditions.length > 0 ? { $or: orConditions } : {};
+  return { $and: conditions };
 };
 
 export const codesMatch = (expected, provided) => {
