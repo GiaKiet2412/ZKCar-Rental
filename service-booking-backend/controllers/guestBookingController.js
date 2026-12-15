@@ -20,15 +20,15 @@ export const sendTrackingCode = async (req, res) => {
   try {
     const { email, phone } = req.body;
 
-    // Validation
-    if (!email && !phone) {
+    // Validation: email là bắt buộc (số điện thoại chỉ là điều kiện lọc thêm)
+    if (!email) {
       return res.status(400).json({ 
         success: false,
-        message: 'Vui lòng cung cấp email hoặc số điện thoại' 
+        message: 'Vui lòng nhập email để tra cứu đơn đặt xe' 
       });
     }
 
-    if (email && !validateEmail(email)) {
+    if (!validateEmail(email)) {
       return res.status(400).json({ 
         success: false,
         message: 'Email không hợp lệ. Vui lòng nhập đúng định dạng email@example.com' 
@@ -45,7 +45,7 @@ export const sendTrackingCode = async (req, res) => {
     // Build search query
     const query = buildSearchQuery(email, phone);
     
-    if (!query.$or || query.$or.length === 0) {
+    if (!query.$and) {
       return res.status(400).json({ 
         success: false,
         message: 'Thông tin không hợp lệ' 
@@ -65,24 +65,8 @@ export const sendTrackingCode = async (req, res) => {
       });
     }
 
-    // Determine recipient email
-    let recipientEmail = email;
-    if (!recipientEmail && phone) {
-      for (const booking of bookings) {
-        const foundEmail = booking.customerInfo?.email || booking.guestInfo?.email;
-        if (foundEmail && foundEmail.includes('@')) {
-          recipientEmail = foundEmail;
-          break;
-        }
-      }
-      
-      if (!recipientEmail) {
-        return res.status(400).json({ 
-          success: false,
-          message: 'Không tìm thấy email liên kết với số điện thoại này. Vui lòng nhập email để nhận mã xác thực.' 
-        });
-      }
-    }
+    // Mã luôn gửi đến chính email người dùng nhập, không lấy email từ các đơn tìm được
+    const recipientEmail = email.trim();
 
     // Generate tracking code
     const trackingCode = generateTrackingCode();
@@ -173,10 +157,10 @@ export const verifyTrackingCode = async (req, res) => {
       });
     }
 
-    if (!email && !phone) {
+    if (!email) {
       return res.status(400).json({ 
         success: false,
-        message: 'Vui lòng cung cấp email hoặc số điện thoại' 
+        message: 'Vui lòng cung cấp email để xác thực' 
       });
     }
 
@@ -287,14 +271,14 @@ export const getGuestBookingDetail = async (req, res) => {
     const hasEmail = email !== undefined && email !== '';
     const hasPhone = phone !== undefined && phone !== '';
 
-    if (!hasEmail && !hasPhone) {
+    if (!hasEmail) {
       return res.status(400).json({ 
         success: false,
-        message: 'Vui lòng cung cấp email hoặc số điện thoại để xác thực' 
+        message: 'Vui lòng cung cấp email để xác thực' 
       });
     }
 
-    if (hasEmail && !validateEmail(email)) {
+    if (!validateEmail(email)) {
       return res.status(400).json({ 
         success: false,
         message: 'Email không hợp lệ' 
@@ -315,12 +299,16 @@ export const getGuestBookingDetail = async (req, res) => {
       });
     }
 
-    const query = { _id: bookingId };
-    const searchQuery = buildSearchQuery(hasEmail ? email : undefined, hasPhone ? phone : undefined);
-    
-    if (searchQuery.$or) {
-      query.$or = searchQuery.$or;
+    const searchQuery = buildSearchQuery(email, hasPhone ? phone : undefined);
+
+    if (!searchQuery.$and) {
+      return res.status(400).json({ 
+        success: false,
+        message: 'Thông tin không hợp lệ' 
+      });
     }
+
+    const query = { _id: bookingId, ...searchQuery };
 
     const booking = await Booking.findOne(query)
       .populate('vehicle', 'name images location locationPickUp pricePerHour pricePerDay');
