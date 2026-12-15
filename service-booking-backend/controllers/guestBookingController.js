@@ -111,7 +111,8 @@ export const sendTrackingCode = async (req, res) => {
       // lookup: thông tin khách đã dùng để yêu cầu mã, để liên kết trong email tự xác thực đúng khóa tra cứu
       const result = await emailService.sendTrackingCode(recipientEmail, trackingCode, bookings.length, { email, phone });
       
-      console.log(` Tracking code ${trackingCode} sent successfully to ${recipientEmail}`);
+      // Không ghi mã xác thực vào log: mã chỉ được gửi qua email
+      console.log(` Tracking code email sent successfully to ${recipientEmail}`);
       
       // SUCCESS RESPONSE - QUAN TRỌNG
       return res.status(200).json({
