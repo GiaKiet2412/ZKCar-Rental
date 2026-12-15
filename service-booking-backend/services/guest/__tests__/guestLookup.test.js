@@ -12,7 +12,7 @@ import {
   validatePhone,
 } from '../guestLookup.js';
 
-const emailRegex = (query) => query.$or[0]['customerInfo.email'].$regex;
+const emailRegex = (query) => query.$and[0].$or[0]['customerInfo.email'].$regex;
 
 test('wildcard characters in the email can no longer match other customers', () => {
   const query = buildSearchQuery('.*', undefined);
@@ -33,7 +33,7 @@ test('a legitimate email still matches exactly, case-insensitively', () => {
   assert.equal(regex.test('john.doerent@example.com'), false);
 });
 
-test('empty, blank or non-string inputs never produce a match-all query', () => {
+test('empty, blank or non-string email never produces a match-all query', () => {
   assert.deepEqual(buildSearchQuery('', ''), {});
   assert.deepEqual(buildSearchQuery('   ', '   '), {});
   assert.deepEqual(buildSearchQuery(undefined, undefined), {});
@@ -41,11 +41,35 @@ test('empty, blank or non-string inputs never produce a match-all query', () => 
   assert.deepEqual(buildSearchQuery({ $ne: '' }, 123), {});
 });
 
-test('phone is matched literally on both customer and guest info', () => {
-  const query = buildSearchQuery(undefined, '0901 234 567');
-  assert.deepEqual(query, {
+test('a phone number alone never produces a query (email is required)', () => {
+  assert.deepEqual(buildSearchQuery(undefined, '0901 234 567'), {});
+  assert.deepEqual(buildSearchQuery('', '0901234567'), {});
+  assert.deepEqual(buildSearchQuery('   ', '0901234567'), {});
+});
+
+test('email only: matches bookings by email on customer or guest info', () => {
+  const query = buildSearchQuery('a@b.co', undefined);
+  assert.equal(query.$and.length, 1);
+  assert.equal(query.$and[0].$or.length, 2);
+  assert.equal(query.$or, undefined);
+});
+
+test('email and phone must BOTH match (no $or across the two)', () => {
+  const query = buildSearchQuery('a@b.co', '0901 234 567');
+  assert.equal(query.$or, undefined);
+  assert.equal(query.$and.length, 2);
+  assert.ok(query.$and[0].$or[0]['customerInfo.email']);
+  assert.deepEqual(query.$and[1], {
     $or: [{ 'customerInfo.phone': '0901234567' }, { 'guestInfo.phone': '0901234567' }],
   });
+});
+
+test("another person's phone with my own email cannot widen the lookup", () => {
+  const query = buildSearchQuery('attacker@evil.io', '0987654321');
+  // mỗi điều kiện nằm trong $and nên đơn của nạn nhân (chỉ khớp số điện thoại) không thể thỏa cả hai
+  assert.equal(query.$and.length, 2);
+  assert.equal(emailRegex(query).test('victim@example.com'), false);
+  assert.equal(emailRegex(query).test('attacker@evil.io'), true);
 });
 
 test('validators reject non-string input instead of throwing', () => {
