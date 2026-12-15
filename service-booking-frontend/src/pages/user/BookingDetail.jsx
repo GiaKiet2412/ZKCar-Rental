@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { CheckCircle, Calendar, MapPin, CreditCard, Clock, AlertCircle, ArrowLeft, Info, Truck, Shield, Receipt, Wallet} from 'lucide-react';
+import { CheckCircle, XCircle, Calendar, MapPin, CreditCard, Clock, AlertCircle, ArrowLeft, Info, Truck, Shield, Receipt, Wallet} from 'lucide-react';
 import API from '../../api/axios';
 import { formatCurrencyVN } from '../../utils/formatUtils';
 import { getImageUrl } from '../../utils/imageUtils';
@@ -77,6 +77,21 @@ const BookingDetail = () => {
     return configs[status] || { color: 'bg-gray-100 text-gray-800 border-gray-300', label: status };
   };
 
+  // Tiêu đề đầu trang phải khớp với trạng thái thật của đơn (không báo "thành công" khi đơn đã hủy,
+  // đã hoàn tiền hoặc thanh toán thất bại).
+  const getHeaderConfig = (bookingStatus, paymentStatus) => {
+    if (bookingStatus === 'cancelled') {
+      return { Icon: XCircle, iconColor: 'text-red-500', border: 'border-red-100', title: 'Đơn đặt xe đã bị hủy' };
+    }
+    if (paymentStatus === 'refunded') {
+      return { Icon: Info, iconColor: 'text-gray-500', border: 'border-gray-200', title: 'Đơn đặt xe đã hoàn tiền' };
+    }
+    if (paymentStatus === 'failed') {
+      return { Icon: AlertCircle, iconColor: 'text-red-500', border: 'border-red-100', title: 'Thanh toán chưa thành công' };
+    }
+    return { Icon: CheckCircle, iconColor: 'text-green-600', border: 'border-green-100', title: 'Đặt xe thành công!' };
+  };
+
   const getPaymentMethodLabel = (method) => {
     const labels = {
       vnpay: 'VNPay',
@@ -118,6 +133,8 @@ const BookingDetail = () => {
 
   const statusConfig = getStatusConfig(booking.status);
   const paymentStatusConfig = getPaymentStatusConfig(booking.paymentStatus);
+  const headerConfig = getHeaderConfig(booking.status, booking.paymentStatus);
+  const HeaderIcon = headerConfig.Icon;
   
   const vehicleImagePath = booking.vehicle?.images?.[0] || booking.vehicle?.image;
   const vehicleImage = getImageUrl(vehicleImagePath);
@@ -136,10 +153,10 @@ const BookingDetail = () => {
           <span>Quay lại</span>
         </button>
 
-        <div className="bg-white rounded-2xl shadow-sm p-8 mb-6 text-center border-2 border-green-100">
-          <CheckCircle className="mx-auto text-green-600 mb-4" size={64} />
+        <div className={`bg-white rounded-2xl shadow-sm p-8 mb-6 text-center border-2 ${headerConfig.border}`}>
+          <HeaderIcon className={`mx-auto mb-4 ${headerConfig.iconColor}`} size={64} />
           <h1 className="text-3xl font-bold text-gray-800 mb-2">
-            Đặt xe thành công!
+            {headerConfig.title}
           </h1>
           <p className="text-gray-600 mb-4">
             Mã đặt xe: <span className="font-mono font-bold text-green-600 text-lg">
@@ -357,7 +374,7 @@ const BookingDetail = () => {
                 <div className="bg-blue-50 p-4 rounded-xl border-2 border-blue-200 mb-4">
                   <div className="space-y-3">
                     <div className="flex justify-between text-sm">
-                      <span className="text-blue-700 font-medium">Phí giữ chỗ (đã trả):</span>
+                      <span className="text-blue-700 font-medium">Phí giữ chỗ ({booking.paymentStatus === 'paid' ? 'đã trả' : 'chưa thanh toán'}):</span>
                       <span className="text-blue-900 font-bold">
                         {formatCurrencyVN(holdFee)}
                       </span>
