@@ -407,13 +407,14 @@ const BookingDetail = () => {
                 </div>
               )}
 
-              {booking.paymentStatus === 'pending' && (
+              {(booking.paymentStatus === 'pending' ||
+                (booking.paymentStatus === 'failed' && booking.status !== 'cancelled')) && (
                 <button
                   onClick={handlePayment}
                   className="w-full bg-gradient-to-r from-green-600 to-green-700 text-white py-3 rounded-xl font-bold hover:from-green-700 hover:to-green-800 shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-2"
                 >
                   <CreditCard size={20} />
-                  Thanh toán ngay
+                  {booking.paymentStatus === 'failed' ? 'Thanh toán lại' : 'Thanh toán ngay'}
                 </button>
               )}
 
