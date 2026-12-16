@@ -4,6 +4,7 @@ import ProviderPaymentEvent from '../models/ProviderPaymentEvent.js';
 import User from '../models/User.js';
 import emailService from './emailService.js';
 import { runCouponTransaction, redeemCouponForBooking } from './couponReservationService.js';
+import { findConflictingPaidBooking } from './booking/vehicleAvailability.js';
 
 const PROVIDER = 'vnpay';
 
@@ -47,6 +48,13 @@ export const registerVnpayOrder = async ({ booking, orderId, amount }) => {
     provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated'
   });
 };
+
+// Đánh dấu đơn để admin thấy cần xử lý (tiền đã nhận nhưng đơn không thể xác nhận).
+const markNeedsReview = (bookingId, reason, session) => Booking.updateOne(
+  { _id: bookingId },
+  { $set: { needsReview: true, reviewReason: reason } },
+  { session }
+);
 
 const runSettlementSideEffects = async (bookingId) => {
   const booking = await Booking.findById(bookingId)
@@ -135,6 +143,7 @@ export const processVnpayCallback = async ({
         ? 'coupon_reservation_released'
         : 'booking_not_payable';
       await currentEvent.save({ session });
+      await markNeedsReview(bookingId, currentEvent.reconciliationReason, session);
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
 
@@ -148,6 +157,7 @@ export const processVnpayCallback = async ({
       currentEvent.status = 'reconciliation_required';
       currentEvent.reconciliationReason = 'booking_paid_by_another_transaction';
       await currentEvent.save({ session });
+      await markNeedsReview(bookingId, 'booking_paid_by_another_transaction', session);
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
 
@@ -155,6 +165,24 @@ export const processVnpayCallback = async ({
       currentEvent.status = 'reconciliation_required';
       currentEvent.reconciliationReason = 'booking_not_payable';
       await currentEvent.save({ session });
+      await markNeedsReview(bookingId, 'booking_not_payable', session);
+      return { outcome: 'reconciliation_required', newlySettled: false };
+    }
+
+    // Kiểm tra lại trùng lịch ngay khi chốt: lúc tạo đơn chỉ các đơn đã thanh toán mới chặn nhau, nên hai khách
+    // có thể cùng thanh toán cho một khung giờ. Khách thanh toán sau không được xác nhận mà chuyển sang đối soát.
+    const conflict = await findConflictingPaidBooking({
+      vehicleId: current.vehicle,
+      pickupDate: current.pickupDate,
+      returnDate: current.returnDate,
+      excludeBookingId: current._id,
+      session
+    });
+    if (conflict) {
+      currentEvent.status = 'reconciliation_required';
+      currentEvent.reconciliationReason = 'vehicle_not_available';
+      await currentEvent.save({ session });
+      await markNeedsReview(bookingId, 'vehicle_not_available', session);
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
 

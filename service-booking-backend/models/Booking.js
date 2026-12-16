@@ -81,6 +81,10 @@ const bookingSchema = new mongoose.Schema({
   vnpayOrderId: { type: String },
   vnpayTransactionNo: { type: String },
   vnpayBankCode: { type: String },
+
+  // Đơn cần admin xem xét (ví dụ: khách đã thanh toán nhưng xe đã có người đặt trùng giờ)
+  needsReview: { type: Boolean, default: false },
+  reviewReason: { type: String },
   
   notes: { type: String },
   
