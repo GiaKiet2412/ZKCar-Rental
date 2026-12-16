@@ -33,7 +33,7 @@ This project was built as a **solo full-stack project** to demonstrate practical
 * Browse vehicles without registration
 * Create bookings using email verification (OTP)
 * Pay via VNPay
-* Track bookings using **email / phone number + OTP**
+* Track bookings using **email (required, phone number optional) + a verification code sent by email**
 
 ---
 
@@ -43,7 +43,7 @@ This project was built as a **solo full-stack project** to demonstrate practical
 * Backend: NodeJS (ExpressJS)
 * Database: MongoDB (Mongoose)
 * Authentication: JWT (User / Admin)
-* Email Service: SendGrid (OTP and booking notifications)
+* Email Service: Brevo (guest tracking codes and booking notifications, via HTTP API)
 * Payment Gateway: VNPay (IPN webhook supported)
 * Media Storage: Cloudinary
 
@@ -153,7 +153,7 @@ npm install
 # MongoDB URI
 # JWT Secret
 # VNPay configuration
-# SendGrid API key
+# Brevo API key and verified sender email (BREVO_API_KEY, EMAIL_FROM)
 # Cloudinary credentials
 
 # Run development
