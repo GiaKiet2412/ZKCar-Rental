@@ -125,15 +125,15 @@ export const sendTrackingCode = async (req, res) => {
       
     } catch (emailError) {
       console.error(' Email sending failed:', emailError.message);
-      
-      // Email failed but code is saved, user can still verify manually
-      return res.status(200).json({
-        success: true,
-        message: `Mã xác thực đã được tạo cho ${recipientEmail}. Nếu không nhận được email, vui lòng kiểm tra spam folder.`,
-        recipientEmail,
-        expiresIn: 600,
-        bookingsFound: bookings.length,
-        warning: 'Email có thể đã vào spam folder'
+
+      // Email không gửi được thì khách sẽ không bao giờ nhận được mã: không báo thành công,
+      // xóa mã đã lưu để lần yêu cầu sau tạo mã mới.
+      clearTimeout(timeoutId);
+      trackingCodes.delete(trackingKey);
+
+      return res.status(503).json({
+        success: false,
+        message: 'Hiện chưa gửi được email xác thực. Vui lòng thử lại sau ít phút.'
       });
     }
 
