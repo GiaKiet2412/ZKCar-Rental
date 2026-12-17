@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { CheckCircle, Calendar, MapPin, Car, Phone, Mail, User } from 'lucide-react';
+import { CheckCircle, AlertTriangle, Calendar, MapPin, Car, Phone, Mail, User } from 'lucide-react';
 import API from '../../api/axios';
 import { formatCurrencyVN } from '../../utils/formatUtils';
 
@@ -10,6 +10,8 @@ const PaymentSuccess = () => {
   
   const bookingId = searchParams.get('bookingId');
   const amount = searchParams.get('amount');
+  // reconciliation=required: hệ thống đã nhận tiền nhưng không thể xác nhận đơn (ví dụ xe đã có người đặt trùng giờ)
+  const reconciliationParam = searchParams.get('reconciliation') === 'required';
   
   const [booking, setBooking] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -88,21 +90,38 @@ const PaymentSuccess = () => {
   }
 
   const customerInfo = getCustomerInfo();
+  const needsReview = reconciliationParam || booking?.needsReview === true;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 py-12 px-4">
       <div className="max-w-2xl mx-auto">
         {/* Success Icon */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-20 h-20 bg-green-100 rounded-full mb-4 animate-bounce">
-            <CheckCircle className="text-green-600" size={48} />
-          </div>
-          <h1 className="text-3xl font-bold text-gray-800 mb-2">
-            Thanh toán thành công!
-          </h1>
-          <p className="text-gray-600">
-            Cảm ơn bạn đã đặt xe tại KIETCAR
-          </p>
+          {needsReview ? (
+            <>
+              <div className="inline-flex items-center justify-center w-20 h-20 bg-amber-100 rounded-full mb-4">
+                <AlertTriangle className="text-amber-600" size={48} />
+              </div>
+              <h1 className="text-3xl font-bold text-gray-800 mb-2">
+                Đã nhận thanh toán, đơn chưa được xác nhận
+              </h1>
+              <p className="text-gray-600">
+                Rất tiếc, xe không còn trống trong khung giờ bạn chọn. Chúng tôi sẽ liên hệ với bạn và hoàn tiền.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="inline-flex items-center justify-center w-20 h-20 bg-green-100 rounded-full mb-4 animate-bounce">
+                <CheckCircle className="text-green-600" size={48} />
+              </div>
+              <h1 className="text-3xl font-bold text-gray-800 mb-2">
+                Thanh toán thành công!
+              </h1>
+              <p className="text-gray-600">
+                Cảm ơn bạn đã đặt xe tại KIETCAR
+              </p>
+            </>
+          )}
         </div>
 
         {/* Booking Info Card */}
@@ -117,8 +136,8 @@ const PaymentSuccess = () => {
               </div>
               <div className="text-right">
                 <p className="text-sm text-gray-500">Số tiền đã thanh toán</p>
-                <p className="text-2xl font-bold text-green-600">
-                  {formatCurrencyVN(parseInt(amount) || booking?.holdFee || 0)}
+                <p className={`text-2xl font-bold ${needsReview ? 'text-amber-600' : 'text-green-600'}`}>
+                  {formatCurrencyVN(parseInt(amount) || (needsReview ? booking?.paidAmount : 0) || booking?.holdFee || 0)}
                 </p>
               </div>
             </div>
@@ -204,6 +223,16 @@ const PaymentSuccess = () => {
         </div>
 
         {/* Next Steps */}
+        {needsReview ? (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 mb-6">
+            <h3 className="font-semibold text-gray-800 mb-3">Bạn cần làm gì?</h3>
+            <ul className="space-y-2 text-sm text-gray-700 list-disc pl-5">
+              <li>Đơn này chưa được xác nhận nên bạn chưa có xe để nhận.</li>
+              <li>Vui lòng không thanh toán lại cho đơn này.</li>
+              <li>Nhân viên sẽ liên hệ để hoàn tiền hoặc hỗ trợ bạn chọn xe/khung giờ khác.</li>
+            </ul>
+          </div>
+        ) : (
         <div className="bg-blue-50 border border-blue-200 rounded-2xl p-6 mb-6">
           <h3 className="font-semibold text-gray-800 mb-3">Các bước tiếp theo:</h3>
           <ol className="space-y-2 text-sm text-gray-700">
@@ -225,6 +254,7 @@ const PaymentSuccess = () => {
             </li>
           </ol>
         </div>
+        )}
 
         {/* Actions */}
         <div className="flex gap-4">
