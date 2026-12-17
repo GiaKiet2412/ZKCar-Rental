@@ -16,6 +16,14 @@ export const createPaymentUrl = async (req, res) => {
     if (booking.paymentStatus === 'paid' || booking.status !== 'pending') {
       return res.status(400).json({ success: false, message: 'Booking không còn khả năng thanh toán' });
     }
+    // Đơn đã nhận tiền nhưng không xác nhận được (ví dụ xe trùng lịch): không cho tạo thêm lệnh thanh toán,
+    // tránh khách trả thêm tiền cho một đơn đang chờ admin xử lý/hoàn tiền.
+    if (booking.needsReview) {
+      return res.status(409).json({
+        success: false,
+        message: 'Đơn này đang chờ nhân viên xử lý (đã nhận thanh toán nhưng chưa thể xác nhận). Vui lòng không thanh toán lại, chúng tôi sẽ liên hệ với bạn.'
+      });
+    }
 
     // The payable amount comes from the stored booking, never from the client.
     const normalizedPaymentType = paymentType === 'full' ? 'full' : 'hold';
