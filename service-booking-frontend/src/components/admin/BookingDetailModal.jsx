@@ -1,5 +1,6 @@
 import { getImageUrl } from "../../utils/imageUtils";
-import { FaTimes, FaCheck, FaMapMarkerAlt, FaPhone, FaEnvelope } from "react-icons/fa";
+import { FaTimes, FaCheck, FaMapMarkerAlt, FaPhone, FaEnvelope, FaExclamationTriangle } from "react-icons/fa";
+import { getReviewReasonText } from "../../utils/bookingReviewUtils";
 
 const BookingDetailModal = ({
   booking,
@@ -78,6 +79,17 @@ const BookingDetailModal = ({
 
         {/* Content */}
         <div className="p-6 space-y-6">
+          {/* Cảnh báo đơn cần xử lý (đã nhận tiền nhưng không xác nhận được) */}
+          {booking.needsReview && (
+            <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex gap-3">
+              <FaExclamationTriangle className="text-red-600 flex-shrink-0 mt-1" />
+              <div>
+                <p className="font-semibold text-red-800">Cần xử lý</p>
+                <p className="text-sm text-red-700">{getReviewReasonText(booking.reviewReason)}</p>
+              </div>
+            </div>
+          )}
+
           {/* Status and Actions */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
