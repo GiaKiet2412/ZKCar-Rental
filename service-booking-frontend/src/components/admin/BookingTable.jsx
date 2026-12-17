@@ -1,5 +1,6 @@
 import { getImageUrl } from "../../utils/imageUtils";
-import { FaEye, FaCheck, FaTimes, FaInfoCircle } from "react-icons/fa";
+import { FaEye, FaCheck, FaTimes, FaInfoCircle, FaExclamationTriangle } from "react-icons/fa";
+import { getReviewReasonText } from "../../utils/bookingReviewUtils";
 
 const BookingTable = ({
   bookings,
@@ -200,6 +201,17 @@ const BookingTable = ({
                   >
                     {getStatusText(booking.status)}
                   </span>
+                  {booking.needsReview && (
+                    <div className="mt-1">
+                      <span
+                        className="px-2 py-1 inline-flex items-center gap-1 text-xs leading-5 font-semibold rounded-full bg-red-100 text-red-800 whitespace-nowrap cursor-help"
+                        title={getReviewReasonText(booking.reviewReason)}
+                      >
+                        <FaExclamationTriangle size={10} />
+                        Cần xử lý
+                      </span>
+                    </div>
+                  )}
                 </td>
                 
                 <td className="px-4 py-4 whitespace-nowrap text-center text-sm font-medium">
