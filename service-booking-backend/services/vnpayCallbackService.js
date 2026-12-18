@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import emailService from './emailService.js';
 import { runCouponTransaction, redeemCouponForBooking } from './couponReservationService.js';
 import { findConflictingPaidBooking } from './booking/vehicleAvailability.js';
+import { inferAllocationFromAmount, validateAllocation, recordOnlinePayment } from './payment/bookingLedger.js';
 
 const PROVIDER = 'vnpay';
 
@@ -29,7 +30,8 @@ const getOrCreateEvent = async ({ booking, orderId, amount }) => {
     }
     try {
       event = await ProviderPaymentEvent.create({
-        provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated'
+        provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated',
+        allocation: inferAllocationFromAmount(booking, amount)
       });
     } catch (error) {
       if (error.code !== 11000) throw error;
@@ -42,10 +44,12 @@ const getOrCreateEvent = async ({ booking, orderId, amount }) => {
   return event;
 };
 
-export const registerVnpayOrder = async ({ booking, orderId, amount }) => {
+export const registerVnpayOrder = async ({ booking, orderId, amount, allocation }) => {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Invalid VNPay amount');
+  // Cách chia tiền được chốt ngay lúc tạo lệnh; thiếu thì suy ra theo quy tắc hai cách thanh toán hiện có.
+  const resolved = validateAllocation(booking, amount, allocation || inferAllocationFromAmount(booking, amount));
   return ProviderPaymentEvent.create({
-    provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated'
+    provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated', allocation: resolved
   });
 };
 
@@ -143,6 +147,7 @@ export const processVnpayCallback = async ({
         ? 'coupon_reservation_released'
         : 'booking_not_payable';
       await currentEvent.save({ session });
+      await recordOnlinePayment({ booking: current, event: currentEvent, reason: currentEvent.reconciliationReason, session });
       await markNeedsReview(bookingId, currentEvent.reconciliationReason, session);
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
@@ -157,6 +162,7 @@ export const processVnpayCallback = async ({
       currentEvent.status = 'reconciliation_required';
       currentEvent.reconciliationReason = 'booking_paid_by_another_transaction';
       await currentEvent.save({ session });
+      await recordOnlinePayment({ booking: current, event: currentEvent, reason: 'booking_paid_by_another_transaction', session });
       await markNeedsReview(bookingId, 'booking_paid_by_another_transaction', session);
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
@@ -165,6 +171,7 @@ export const processVnpayCallback = async ({
       currentEvent.status = 'reconciliation_required';
       currentEvent.reconciliationReason = 'booking_not_payable';
       await currentEvent.save({ session });
+      await recordOnlinePayment({ booking: current, event: currentEvent, reason: 'booking_not_payable', session });
       await markNeedsReview(bookingId, 'booking_not_payable', session);
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
@@ -182,6 +189,7 @@ export const processVnpayCallback = async ({
       currentEvent.status = 'reconciliation_required';
       currentEvent.reconciliationReason = 'vehicle_not_available';
       await currentEvent.save({ session });
+      await recordOnlinePayment({ booking: current, event: currentEvent, reason: 'vehicle_not_available', session });
       await markNeedsReview(bookingId, 'vehicle_not_available', session);
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
@@ -199,12 +207,15 @@ export const processVnpayCallback = async ({
     current.vnpayTransactionNo = transactionNo;
     current.vnpayBankCode = bankCode;
     current.paidAt = new Date();
+    // Đơn chưa từng thu tiền nên sổ thu chi của nó đầy đủ kể từ lần chốt này.
+    current.ledgerVersion = 1;
     await current.save({ session });
     await redeemCouponForBooking({ bookingId, session });
 
     currentEvent.status = 'settled';
     currentEvent.reconciliationReason = undefined;
     await currentEvent.save({ session });
+    await recordOnlinePayment({ booking: current, event: currentEvent, session });
     return { outcome: 'settled', newlySettled: true };
   });
 

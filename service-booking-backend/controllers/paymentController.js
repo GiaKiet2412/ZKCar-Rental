@@ -1,6 +1,7 @@
 import Booking from '../models/Booking.js';
 import vnpayService from '../services/vnpayService.js';
 import { registerVnpayOrder, processVnpayCallback, ipnErrorResponse } from '../services/vnpayCallbackService.js';
+import { computePaymentAllocation } from '../services/payment/bookingLedger.js';
 import { isMockPaymentEnabled, buildMockPaymentUrl } from '../services/mockPayment.js';
 
 // Tạo URL thanh toán VNPay (hoặc URL cổng giả lập khi PAYMENT_PROVIDER=mock)
@@ -47,7 +48,10 @@ export const createPaymentUrl = async (req, res) => {
     booking.remainingAmount = normalizedPaymentType === 'full' ? 0 : booking.finalAmount + booking.depositAmount - booking.holdFee;
     booking.vnpayOrderId = orderId;
     await booking.save();
-    await registerVnpayOrder({ booking, orderId, amount: numericAmount });
+    await registerVnpayOrder({
+      booking, orderId, amount: numericAmount,
+      allocation: computePaymentAllocation(booking, normalizedPaymentType)
+    });
 
     return res.json({ success: true, paymentUrl, orderId });
   } catch (error) {
