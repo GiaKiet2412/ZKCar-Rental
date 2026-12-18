@@ -1,0 +1,105 @@
+import BookingPaymentRecord, { LEDGER_COMPONENTS } from '../../models/BookingPaymentRecord.js';
+
+// Cách chia tiền của một lệnh thanh toán online. Chỉ có hai cách thanh toán:
+//  - hold: chỉ trả phí giữ chỗ (tính vào tiền thuê); phần thuê còn lại và thế chấp trả khi nhận xe.
+//  - full: trả đủ tiền thuê và tiền thế chấp.
+// Tiền thế chấp chỉ được thu trọn một lần (0 hoặc đủ depositAmount), không thu một phần.
+export const computePaymentAllocation = (booking, paymentType) => (
+  paymentType === 'full'
+    ? { rental: booking.finalAmount, deposit: booking.depositAmount || 0 }
+    : { rental: booking.holdFee, deposit: 0 }
+);
+
+// Dùng cho lệnh thanh toán tạo trước khi có sổ (không lưu allocation): suy ra theo đúng quy tắc cũ,
+// vì trước đây số tiền chỉ có thể bằng phí giữ chỗ hoặc bằng tiền thuê + thế chấp.
+export const inferAllocationFromAmount = (booking, amount) => {
+  const full = computePaymentAllocation(booking, 'full');
+  if (amount === full.rental + full.deposit) return full;
+  const hold = computePaymentAllocation(booking, 'hold');
+  if (amount === hold.rental) return hold;
+  console.warn(`Payment amount ${amount} matches no known payment option for booking ${booking._id}; recorded as rental`);
+  return { rental: amount, deposit: 0 };
+};
+
+export const validateAllocation = (booking, amount, allocation) => {
+  const { rental, deposit } = allocation || {};
+  if (![rental, deposit].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+    throw new Error('Invalid payment allocation');
+  }
+  if (rental + deposit !== amount) throw new Error('Payment allocation does not add up to the payment amount');
+  if (deposit !== 0 && deposit !== (booking.depositAmount || 0)) {
+    throw new Error('Deposit must be paid in full or not at all');
+  }
+  return { rental, deposit };
+};
+
+const readEventAllocation = (event) => {
+  const { rental, deposit } = event.allocation || {};
+  return Number.isSafeInteger(rental) && Number.isSafeInteger(deposit) ? { rental, deposit } : null;
+};
+
+// Ghi các dòng thu cho một giao dịch VNPay đã nhận tiền (cả khi đơn không xác nhận được: tiền vẫn là tiền
+// đã thu và D2 cần khoản gốc để hoàn). Gọi trong transaction; ghi lại nhiều lần vẫn không sinh dòng trùng.
+export const recordOnlinePayment = async ({ booking, event, reason, session }) => {
+  const allocation = readEventAllocation(event) || inferAllocationFromAmount(booking, event.amount);
+  const rows = [];
+  for (const component of LEDGER_COMPONENTS) {
+    const amount = allocation[component];
+    if (!(amount > 0)) continue;
+    const existing = await BookingPaymentRecord
+      .findOne({ providerEvent: event._id, component, type: 'payment' })
+      .select('_id').session(session).lean();
+    if (existing) continue;
+    rows.push({
+      booking: booking._id,
+      component,
+      type: 'payment',
+      amount,
+      method: 'vnpay',
+      status: 'completed',
+      occurredAt: event.providerPaidAt || new Date(),
+      reason,
+      providerEvent: event._id
+    });
+  }
+  if (rows.length) await BookingPaymentRecord.create(rows, { session, ordered: true });
+  return rows.length;
+};
+
+const sumOf = (records, component, type) => records
+  .filter((record) => record.status === 'completed' && record.component === component && record.type === type)
+  .reduce((total, record) => total + record.amount, 0);
+
+// Số liệu tách riêng từng khoản. "Còn phải thu" không tăng lên khi có hoàn tiền; tiền thế chấp đang giữ =
+// đã thu - đã hoàn - đã khấu trừ.
+export const summarizeLedger = ({ finalAmount = 0, depositAmount = 0 }, records = []) => {
+  const rentalCollected = sumOf(records, 'rental', 'payment');
+  const depositCollected = sumOf(records, 'deposit', 'payment');
+  const depositRefunded = sumOf(records, 'deposit', 'refund');
+  const depositDeducted = sumOf(records, 'deposit', 'deduction');
+  return {
+    rental: {
+      due: finalAmount,
+      collected: rentalCollected,
+      refunded: sumOf(records, 'rental', 'refund'),
+      outstanding: Math.max(finalAmount - rentalCollected, 0)
+    },
+    deposit: {
+      due: depositAmount,
+      collected: depositCollected,
+      refunded: depositRefunded,
+      deducted: depositDeducted,
+      held: depositCollected - depositRefunded - depositDeducted,
+      outstanding: Math.max(depositAmount - depositCollected, 0)
+    }
+  };
+};
+
+// Đơn đã thanh toán trước khi có sổ (không có ledgerVersion) có sổ không đầy đủ: không dùng số liệu sổ để
+// chặn hay quyết định tiền cho các đơn này.
+export const isLedgerComplete = (booking) => (booking.ledgerVersion || 0) >= 1;
+
+export const getBookingFinancialSummary = async (booking, { session } = {}) => {
+  const records = await BookingPaymentRecord.find({ booking: booking._id }).session(session || null).lean();
+  return { ledgerComplete: isLedgerComplete(booking), ...summarizeLedger(booking, records) };
+};

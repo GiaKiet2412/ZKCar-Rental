@@ -5,6 +5,12 @@ const providerPaymentEventSchema = new mongoose.Schema({
   booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', required: true },
   orderId: { type: String, required: true },
   amount: { type: Number, required: true, min: 1 },
+  // Cách chia số tiền giữa tiền thuê và tiền thế chấp, chốt ở server lúc tạo lệnh thanh toán.
+  // Lệnh tạo trước khi có sổ thu chi không có trường này (được suy ra khi ghi sổ).
+  allocation: {
+    rental: { type: Number, min: 0 },
+    deposit: { type: Number, min: 0 }
+  },
   transactionNo: { type: String },
   bankCode: { type: String },
   responseCode: { type: String },
