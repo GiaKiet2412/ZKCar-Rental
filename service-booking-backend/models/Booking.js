@@ -82,6 +82,10 @@ const bookingSchema = new mongoose.Schema({
   vnpayTransactionNo: { type: String },
   vnpayBankCode: { type: String },
 
+  // Đơn có sổ thu chi đầy đủ (BookingPaymentRecord) khi ledgerVersion >= 1. Đơn thanh toán trước khi có sổ
+  // thì không có trường này và không bao giờ bị tạo lịch sử thu tiền.
+  ledgerVersion: { type: Number },
+
   // Đơn cần admin xem xét (ví dụ: khách đã thanh toán nhưng xe đã có người đặt trùng giờ)
   needsReview: { type: Boolean, default: false },
   reviewReason: { type: String },
