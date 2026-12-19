@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import BookingPaymentRecord from '../../../models/BookingPaymentRecord.js';
 import {
-  computePaymentAllocation, inferAllocationFromAmount, validateAllocation, summarizeLedger, isLedgerComplete
+  computePaymentAllocation, inferAllocationFromAmount, validateAllocation, summarizeLedger, isLedgerComplete,
+  getBalanceBlockReason, planBalancePayment
 } from '../bookingLedger.js';
 
 // Không cần database: kiểm tra phần tính toán và luật dữ liệu của sổ thu chi.
@@ -93,4 +94,36 @@ test('hoàn tiền phải gắn khoản thu gốc; khoản thu không có khoả
   assert.equal(await check({ ...baseRecord, type: 'refund', parentRecord: parent }), null);
   assert.ok(await check({ ...baseRecord, parentRecord: parent }));
   assert.ok(await check({ ...baseRecord, type: 'deduction', method: undefined }));
+});
+
+// ---- Thanh toán phần còn lại (D1b) ----
+const confirmed = { ...booking, status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1, needsReview: false };
+
+test('chỉ đơn đã xác nhận, đã thanh toán, có sổ đầy đủ và không cần xử lý mới được trả phần còn lại', () => {
+  assert.equal(getBalanceBlockReason(confirmed), null);
+  assert.equal(getBalanceBlockReason({ ...confirmed, needsReview: true }), 'needs_review');
+  assert.equal(getBalanceBlockReason({ ...confirmed, status: 'pending', paymentStatus: 'pending' }), 'not_payable');
+  assert.equal(getBalanceBlockReason({ ...confirmed, status: 'ongoing' }), 'not_payable');
+  assert.equal(getBalanceBlockReason({ ...confirmed, status: 'cancelled' }), 'not_payable');
+  assert.equal(getBalanceBlockReason({ ...confirmed, ledgerVersion: undefined }), 'legacy_booking');
+});
+
+test('phần còn lại sau khi giữ chỗ = tiền thuê còn thiếu + toàn bộ thế chấp', () => {
+  const plan = planBalancePayment(confirmed, [record('rental', 'payment', 500000)]);
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.allocation, { rental: 1500000, deposit: 3000000 });
+  assert.equal(plan.amount, 4500000);
+  // Kết quả luôn hợp lệ với luật chia tiền (thế chấp trọn gói).
+  assert.doesNotThrow(() => validateAllocation(confirmed, plan.amount, plan.allocation));
+});
+
+test('đã trả đủ tiền thuê thì chỉ còn thế chấp; đã thu hết thì không còn gì để trả', () => {
+  const rentalOnly = planBalancePayment(confirmed, [record('rental', 'payment', 2000000)]);
+  assert.deepEqual(rentalOnly.allocation, { rental: 0, deposit: 3000000 });
+  const all = planBalancePayment(confirmed, [record('rental', 'payment', 2000000), record('deposit', 'payment', 3000000)]);
+  assert.deepEqual([all.ok, all.code], [false, 'nothing_due']);
+});
+
+test('đơn bị chặn thì không lập kế hoạch thanh toán', () => {
+  assert.deepEqual(planBalancePayment({ ...confirmed, ledgerVersion: undefined }, []), { ok: false, code: 'legacy_booking' });
 });
