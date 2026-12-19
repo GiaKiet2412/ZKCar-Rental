@@ -5,6 +5,8 @@ const providerPaymentEventSchema = new mongoose.Schema({
   booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', required: true },
   orderId: { type: String, required: true },
   amount: { type: Number, required: true, min: 1 },
+  // checkout: thanh toán khi đặt xe (giữ chỗ / trả đủ). balance: khách trả phần còn lại cho đơn đã xác nhận.
+  purpose: { type: String, enum: ['checkout', 'balance'], default: 'checkout' },
   // Cách chia số tiền giữa tiền thuê và tiền thế chấp, chốt ở server lúc tạo lệnh thanh toán.
   // Lệnh tạo trước khi có sổ thu chi không có trường này (được suy ra khi ghi sổ).
   allocation: {

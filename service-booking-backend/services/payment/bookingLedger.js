@@ -38,10 +38,14 @@ const readEventAllocation = (event) => {
   return Number.isSafeInteger(rental) && Number.isSafeInteger(deposit) ? { rental, deposit } : null;
 };
 
+export const getEventAllocation = (booking, event) => (
+  readEventAllocation(event) || inferAllocationFromAmount(booking, event.amount)
+);
+
 // Ghi các dòng thu cho một giao dịch VNPay đã nhận tiền (cả khi đơn không xác nhận được: tiền vẫn là tiền
 // đã thu và D2 cần khoản gốc để hoàn). Gọi trong transaction; ghi lại nhiều lần vẫn không sinh dòng trùng.
 export const recordOnlinePayment = async ({ booking, event, reason, session }) => {
-  const allocation = readEventAllocation(event) || inferAllocationFromAmount(booking, event.amount);
+  const allocation = getEventAllocation(booking, event);
   const rows = [];
   for (const component of LEDGER_COMPONENTS) {
     const amount = allocation[component];
@@ -98,6 +102,28 @@ export const summarizeLedger = ({ finalAmount = 0, depositAmount = 0 }, records 
 // Đơn đã thanh toán trước khi có sổ (không có ledgerVersion) có sổ không đầy đủ: không dùng số liệu sổ để
 // chặn hay quyết định tiền cho các đơn này.
 export const isLedgerComplete = (booking) => (booking.ledgerVersion || 0) >= 1;
+
+// Thanh toán phần còn lại (tiền thuê còn thiếu + tiền thế chấp còn thiếu) cho đơn đã xác nhận.
+// Chỉ kiểm tra theo thông tin đơn, không cần truy vấn sổ.
+export const getBalanceBlockReason = (booking) => {
+  if (booking.needsReview) return 'needs_review';
+  if (booking.status !== 'confirmed' || booking.paymentStatus !== 'paid') return 'not_payable';
+  // Đơn thanh toán trước khi có sổ: không đủ dữ liệu để biết số còn thiếu.
+  if (!isLedgerComplete(booking)) return 'legacy_booking';
+  return null;
+};
+
+// Số tiền khách phải trả thêm: đúng phần còn thiếu của từng khoản, do server tính từ sổ.
+// Thế chấp luôn là 0 hoặc đủ (sổ không bao giờ có thế chấp thu một phần).
+export const planBalancePayment = (booking, records) => {
+  const blocked = getBalanceBlockReason(booking);
+  if (blocked) return { ok: false, code: blocked };
+  const summary = summarizeLedger(booking, records);
+  const allocation = { rental: summary.rental.outstanding, deposit: summary.deposit.outstanding };
+  const amount = allocation.rental + allocation.deposit;
+  if (amount <= 0) return { ok: false, code: 'nothing_due' };
+  return { ok: true, allocation, amount, summary };
+};
 
 export const getBookingFinancialSummary = async (booking, { session } = {}) => {
   const records = await BookingPaymentRecord.find({ booking: booking._id }).session(session || null).lean();
