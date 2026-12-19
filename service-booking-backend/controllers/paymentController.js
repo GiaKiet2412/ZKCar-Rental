@@ -1,8 +1,43 @@
 import Booking from '../models/Booking.js';
 import vnpayService from '../services/vnpayService.js';
 import { registerVnpayOrder, processVnpayCallback, ipnErrorResponse } from '../services/vnpayCallbackService.js';
-import { computePaymentAllocation } from '../services/payment/bookingLedger.js';
+import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
+import { computePaymentAllocation, getBalanceBlockReason, planBalancePayment } from '../services/payment/bookingLedger.js';
 import { isMockPaymentEnabled, buildMockPaymentUrl } from '../services/mockPayment.js';
+
+const BALANCE_ERRORS = {
+  needs_review: { status: 409, message: 'Đơn này đang chờ nhân viên xử lý. Vui lòng không thanh toán thêm, chúng tôi sẽ liên hệ với bạn.' },
+  not_payable: { status: 400, message: 'Đơn này chưa ở trạng thái có thể thanh toán phần còn lại.' },
+  legacy_booking: { status: 409, message: 'Đơn này được tạo trước khi có sổ thu chi nên chưa hỗ trợ thanh toán phần còn lại trực tuyến. Vui lòng thanh toán khi nhận xe.' },
+  nothing_due: { status: 400, message: 'Đơn này không còn khoản nào cần thanh toán.' }
+};
+
+// Khách trả phần còn lại (tiền thuê còn thiếu + tiền thế chấp còn thiếu) cho đơn đã xác nhận.
+// Số tiền do server tính từ sổ thu chi; không sửa số liệu của đơn cho tới khi giao dịch được chốt.
+const createBalancePaymentUrl = async (req, res, booking) => {
+  const { amount, bankCode } = req.body;
+  const reject = (code) => res.status(BALANCE_ERRORS[code].status).json({ success: false, message: BALANCE_ERRORS[code].message });
+
+  const blocked = getBalanceBlockReason(booking);
+  if (blocked) return reject(blocked);
+
+  const records = await BookingPaymentRecord.find({ booking: booking._id }).lean();
+  const plan = planBalancePayment(booking, records);
+  if (!plan.ok) return reject(plan.code);
+  if (amount !== undefined && amount !== null && Number(amount) !== plan.amount) {
+    return res.status(400).json({ success: false, message: 'Số tiền thanh toán không khớp với phần còn lại của đơn' });
+  }
+
+  const bookingId = booking._id.toString();
+  const orderId = `${bookingId}_${Date.now()}`;
+  const orderInfo = `Thanh toan phan con lai ${bookingId}`;
+  const paymentUrl = isMockPaymentEnabled()
+    ? buildMockPaymentUrl({ clientUrl: process.env.CLIENT_URL, bookingId, orderId, amount: plan.amount })
+    : vnpayService.createPaymentUrl(req, orderId, plan.amount, orderInfo, bankCode);
+  await registerVnpayOrder({ booking, orderId, amount: plan.amount, allocation: plan.allocation, purpose: 'balance' });
+
+  return res.json({ success: true, paymentUrl, orderId, amount: plan.amount, allocation: plan.allocation });
+};
 
 // Tạo URL thanh toán VNPay (hoặc URL cổng giả lập khi PAYMENT_PROVIDER=mock)
 export const createPaymentUrl = async (req, res) => {
@@ -14,6 +49,7 @@ export const createPaymentUrl = async (req, res) => {
 
     const booking = await Booking.findById(bookingId);
     if (!booking) return res.status(404).json({ success: false, message: 'Không tìm thấy booking' });
+    if (paymentType === 'balance') return await createBalancePaymentUrl(req, res, booking);
     if (booking.paymentStatus === 'paid' || booking.status !== 'pending') {
       return res.status(400).json({ success: false, message: 'Booking không còn khả năng thanh toán' });
     }
