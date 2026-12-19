@@ -9,6 +9,7 @@ import {
   completeBooking,
   myBooking
 } from '../controllers/bookingController.js';
+import { getBookingPaymentSummary, collectBookingPayment } from '../controllers/bookingPaymentController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
 import { enforceServerQuote } from '../middleware/enforceServerQuote.js';
 import { issueBookingAccessToken, requireBookingAccess } from '../middleware/bookingAccess.js';
@@ -20,6 +21,8 @@ router.get('/admin/all', protect, checkRole('admin'), getAllBookings);
 router.get('/admin/statistics', protect, checkRole('admin'), getBookingStatistics);
 router.patch('/:id/status', protect, checkRole('admin'), updateBookingStatus);
 router.patch('/:id/complete', protect, checkRole('admin'), completeBooking);
+router.get('/:id/payment-summary', protect, checkRole('admin'), getBookingPaymentSummary);
+router.post('/:id/collect-payment', protect, checkRole('admin'), collectBookingPayment);
 
 // User routes - CHO PHÉP GUEST TẠO BOOKING
 router.get('/my-bookings', protect, myBooking);
