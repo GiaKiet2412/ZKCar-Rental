@@ -1,4 +1,7 @@
+import { useState, useEffect, useCallback } from "react";
 import { getImageUrl } from "../../utils/imageUtils";
+import API from "../../api/axios";
+import BookingPaymentPanel from "./BookingPaymentPanel";
 import { FaTimes, FaCheck, FaMapMarkerAlt, FaPhone, FaEnvelope, FaExclamationTriangle } from "react-icons/fa";
 import { getReviewReasonText } from "../../utils/bookingReviewUtils";
 
@@ -7,9 +10,40 @@ const BookingDetailModal = ({
   onClose,
   onUpdateStatus,
   onComplete,
+  onRefresh,
   getStatusText,
   getStatusColor,
 }) => {
+  const [paymentSummary, setPaymentSummary] = useState(null);
+  const [summaryError, setSummaryError] = useState(false);
+
+  const loadPaymentSummary = useCallback(async () => {
+    try {
+      const response = await API.get(`api/bookings/${booking._id}/payment-summary`);
+      if (response.data.success) {
+        setPaymentSummary(response.data);
+        setSummaryError(false);
+      }
+    } catch (error) {
+      setSummaryError(true);
+    }
+  }, [booking._id]);
+
+  useEffect(() => {
+    loadPaymentSummary();
+  }, [loadPaymentSummary, booking.updatedAt]);
+
+  // Đơn có sổ đầy đủ mà còn khoản chưa thu: chưa được bắt đầu chuyến hoặc hoàn thành (server cũng chặn).
+  const amountToCollect = paymentSummary?.ledgerComplete
+    ? paymentSummary.rental.outstanding + paymentSummary.deposit.outstanding
+    : 0;
+  const mustCollectFirst = booking.status === "confirmed" && amountToCollect > 0;
+
+  const handleCollected = async (options) => {
+    await loadPaymentSummary();
+    if (onRefresh) await onRefresh(booking._id, options);
+  };
+
   const formatDate = (dateString) => {
     return new Date(dateString).toLocaleDateString("vi-VN", {
       year: "numeric",
@@ -56,11 +90,11 @@ const BookingDetailModal = ({
   };
 
   const canUpdateToOngoing = () => {
-    return booking.status === "confirmed";
+    return booking.status === "confirmed" && !mustCollectFirst;
   };
 
   const canComplete = () => {
-    return ["confirmed", "ongoing"].includes(booking.status);
+    return ["confirmed", "ongoing"].includes(booking.status) && !mustCollectFirst;
   };
 
   return (
@@ -137,6 +171,12 @@ const BookingDetailModal = ({
                 </button>
               )}
               
+              {mustCollectFirst && (
+                <span className="px-3 py-2 text-sm text-orange-700 bg-orange-50 border border-orange-200 rounded-md">
+                  Cần thu đủ {formatCurrency(amountToCollect)} trước khi bắt đầu chuyến
+                </span>
+              )}
+
               {booking.status === "pending" && (
                 <button
                   onClick={() => onUpdateStatus(booking._id, "cancelled")}
@@ -317,6 +357,17 @@ const BookingDetailModal = ({
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Sổ thu chi */}
+          <div className="border rounded-lg p-4">
+            <h3 className="text-lg font-semibold mb-3">Thu chi</h3>
+            <BookingPaymentPanel
+              booking={booking}
+              summary={paymentSummary}
+              loadError={summaryError}
+              onCollected={handleCollected}
+            />
           </div>
 
           {/* VNPay Info */}
