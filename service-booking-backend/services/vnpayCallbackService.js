@@ -5,7 +5,11 @@ import User from '../models/User.js';
 import emailService from './emailService.js';
 import { runCouponTransaction, redeemCouponForBooking } from './couponReservationService.js';
 import { findConflictingPaidBooking } from './booking/vehicleAvailability.js';
-import { inferAllocationFromAmount, validateAllocation, recordOnlinePayment } from './payment/bookingLedger.js';
+import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
+import {
+  inferAllocationFromAmount, validateAllocation, recordOnlinePayment,
+  getEventAllocation, summarizeLedger, isLedgerComplete
+} from './payment/bookingLedger.js';
 
 const PROVIDER = 'vnpay';
 
@@ -44,12 +48,12 @@ const getOrCreateEvent = async ({ booking, orderId, amount }) => {
   return event;
 };
 
-export const registerVnpayOrder = async ({ booking, orderId, amount, allocation }) => {
+export const registerVnpayOrder = async ({ booking, orderId, amount, allocation, purpose = 'checkout' }) => {
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Invalid VNPay amount');
   // Cách chia tiền được chốt ngay lúc tạo lệnh; thiếu thì suy ra theo quy tắc hai cách thanh toán hiện có.
   const resolved = validateAllocation(booking, amount, allocation || inferAllocationFromAmount(booking, amount));
   return ProviderPaymentEvent.create({
-    provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated', allocation: resolved
+    provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated', allocation: resolved, purpose
   });
 };
 
@@ -59,6 +63,43 @@ const markNeedsReview = (bookingId, reason, session) => Booking.updateOne(
   { $set: { needsReview: true, reviewReason: reason } },
   { session }
 );
+
+// Khách trả phần còn lại cho đơn đã xác nhận: ghi sổ và cập nhật số liệu hiển thị, không xác nhận lại đơn,
+// không dùng lại mã giảm giá, không gửi lại email xác nhận. Nếu đơn không còn ở trạng thái nhận được khoản này
+// hoặc khoản trả vượt phần còn thiếu thì tiền vẫn được ghi sổ (tiền thật đã về) và đơn chuyển sang đối soát.
+const settleBalancePayment = async ({ current, currentEvent, bookingId, session }) => {
+  const records = await BookingPaymentRecord.find({ booking: current._id }).session(session).lean();
+  const summary = summarizeLedger(current, records);
+  const allocation = getEventAllocation(current, currentEvent);
+
+  let reason = null;
+  if (current.status !== 'confirmed' || current.paymentStatus !== 'paid' || !isLedgerComplete(current)) {
+    reason = 'booking_not_payable';
+  } else if (allocation.rental > summary.rental.outstanding || allocation.deposit > summary.deposit.outstanding) {
+    reason = 'booking_paid_by_another_transaction';
+  }
+
+  if (reason) {
+    currentEvent.status = 'reconciliation_required';
+    currentEvent.reconciliationReason = reason;
+    await currentEvent.save({ session });
+    await recordOnlinePayment({ booking: current, event: currentEvent, reason, session });
+    await markNeedsReview(bookingId, reason, session);
+    return { outcome: 'reconciliation_required', newlySettled: false };
+  }
+
+  const remaining = (summary.rental.outstanding - allocation.rental) + (summary.deposit.outstanding - allocation.deposit);
+  current.paidAmount = (current.paidAmount || 0) + currentEvent.amount;
+  current.remainingAmount = remaining;
+  current.paymentType = remaining === 0 ? 'full' : 'hold';
+  await current.save({ session });
+
+  currentEvent.status = 'settled';
+  currentEvent.reconciliationReason = undefined;
+  await currentEvent.save({ session });
+  await recordOnlinePayment({ booking: current, event: currentEvent, session });
+  return { outcome: 'settled', newlySettled: true, balance: true };
+};
 
 const runSettlementSideEffects = async (bookingId) => {
   const booking = await Booking.findById(bookingId)
@@ -152,6 +193,10 @@ export const processVnpayCallback = async ({
       return { outcome: 'reconciliation_required', newlySettled: false };
     }
 
+    if (currentEvent.purpose === 'balance') {
+      return settleBalancePayment({ current, currentEvent, bookingId, session });
+    }
+
     if (current.paymentStatus === 'paid') {
       if (current.vnpayTransactionNo === transactionNo) {
         currentEvent.status = 'settled';
@@ -219,6 +264,6 @@ export const processVnpayCallback = async ({
     return { outcome: 'settled', newlySettled: true };
   });
 
-  if (settlement.newlySettled) await runSettlementSideEffects(bookingId);
+  if (settlement.newlySettled && !settlement.balance) await runSettlementSideEffects(bookingId);
   return { outcome: settlement.outcome, settled: settlement.newlySettled };
 };
