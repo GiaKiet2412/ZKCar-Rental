@@ -1,5 +1,5 @@
 import { getImageUrl } from "../../utils/imageUtils";
-import { FaEye, FaCheck, FaTimes, FaInfoCircle, FaExclamationTriangle } from "react-icons/fa";
+import { FaEye, FaCheck, FaTimes, FaInfoCircle, FaExclamationTriangle, FaMoneyBillWave } from "react-icons/fa";
 import { getReviewReasonText } from "../../utils/bookingReviewUtils";
 
 const BookingTable = ({
@@ -59,12 +59,17 @@ const BookingTable = ({
     return booking.status === "pending" && booking.paymentStatus === "paid";
   };
 
+  // Đơn có sổ thu chi đầy đủ còn khoản chưa thu: phải ghi nhận thu tiền (trong chi tiết đơn) trước khi giao xe.
+  const needsCollection = (booking) => {
+    return booking.status === "confirmed" && booking.ledgerVersion >= 1 && booking.remainingAmount > 0;
+  };
+
   const canUpdateToOngoing = (booking) => {
-    return booking.status === "confirmed";
+    return booking.status === "confirmed" && !needsCollection(booking);
   };
 
   const canComplete = (booking) => {
-    return ["confirmed", "ongoing"].includes(booking.status);
+    return ["confirmed", "ongoing"].includes(booking.status) && !needsCollection(booking);
   };
 
   if (bookings.length === 0) {
@@ -234,6 +239,16 @@ const BookingTable = ({
                       </button>
                     )}
                     
+                    {needsCollection(booking) && (
+                      <button
+                        onClick={() => onViewDetail(booking._id)}
+                        className="text-amber-600 hover:text-amber-800 p-2 rounded-md hover:bg-amber-50 transition"
+                        title="Cần thu tiền trước khi giao xe (mở chi tiết)"
+                      >
+                        <FaMoneyBillWave size={16} />
+                      </button>
+                    )}
+
                     {canUpdateToOngoing(booking) && (
                       <button
                         onClick={() => onUpdateStatus(booking._id, "ongoing")}
