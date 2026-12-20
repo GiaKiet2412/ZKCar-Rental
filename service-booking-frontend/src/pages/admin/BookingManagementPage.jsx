@@ -189,6 +189,22 @@ const BookingManagementPage = () => {
     });
   };
 
+  // Sau khi ghi nhận thu tiền: làm mới danh sách và đơn đang mở trong cửa sổ chi tiết.
+  const handleCollected = async (bookingId, options = {}) => {
+    await loadBookings();
+    try {
+      const response = await API.get(`api/bookings/${bookingId}`);
+      if (response.data.success) setSelectedBooking(response.data.booking);
+    } catch (error) {
+      // Danh sách đã được làm mới; cửa sổ chi tiết sẽ cập nhật ở lần mở sau.
+    }
+    if (!options.silent) {
+      setToast({ message: "Đã ghi nhận thu tiền", type: "success" });
+    } else {
+      setToast({ message: "Số tiền còn thiếu đã thay đổi, đã tải lại đơn", type: "error" });
+    }
+  };
+
   const handleFilterChange = (key, value) => {
     setFilters((prev) => ({
       ...prev,
@@ -409,6 +425,7 @@ const BookingManagementPage = () => {
           }}
           onUpdateStatus={handleUpdateStatus}
           onComplete={handleCompleteBooking}
+          onRefresh={handleCollected}
           getStatusText={getStatusText}
           getStatusColor={getStatusColor}
         />
