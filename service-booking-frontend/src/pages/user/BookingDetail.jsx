@@ -12,10 +12,55 @@ const BookingDetail = () => {
   const [booking, setBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  // Số tiền còn phải trả (tiền thuê còn thiếu + thế chấp) khi đơn đã xác nhận; null nếu không áp dụng.
+  const [balance, setBalance] = useState(null);
+  const [payingBalance, setPayingBalance] = useState(false);
+  const [balanceError, setBalanceError] = useState('');
 
   useEffect(() => {
     fetchBooking();
   }, [bookingId]);
+
+  useEffect(() => {
+    if (booking?.status === 'confirmed' && booking?.paymentStatus === 'paid') {
+      fetchBalance();
+    } else {
+      setBalance(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [booking?._id, booking?.status, booking?.paymentStatus, booking?.remainingAmount]);
+
+  // Không lấy được (ví dụ khách vãng lai chưa có mã truy cập) thì chỉ ẩn khối thanh toán phần còn lại.
+  const fetchBalance = async () => {
+    try {
+      const res = await API.get(`/api/bookings/${bookingId}/balance-due`);
+      setBalance(res.data.success && res.data.payable ? res.data : null);
+    } catch (err) {
+      setBalance(null);
+    }
+  };
+
+  const handlePayBalance = async () => {
+    setPayingBalance(true);
+    setBalanceError('');
+    try {
+      const res = await API.post('/api/payment/create-payment-url', {
+        bookingId,
+        paymentType: 'balance',
+        amount: balance.amount
+      });
+      if (res.data.success) {
+        window.location.href = res.data.paymentUrl;
+        return;
+      }
+      setBalanceError(res.data.message || 'Không thể tạo thanh toán. Vui lòng thử lại.');
+    } catch (err) {
+      setBalanceError(err.response?.data?.message || 'Không thể tạo thanh toán. Vui lòng thử lại.');
+      // Số tiền có thể đã đổi: tải lại để hiển thị đúng.
+      fetchBalance();
+    }
+    setPayingBalance(false);
+  };
 
   const fetchBooking = async () => {
     try {
@@ -393,6 +438,42 @@ const BookingDetail = () => {
                       </div>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {balance && (
+                <div className="bg-amber-50 p-4 rounded-xl border-2 border-amber-200 mb-4">
+                  <p className="font-bold text-amber-900 mb-2">Thanh toán trước phần còn lại</p>
+                  <div className="text-sm text-amber-900 space-y-1 mb-3">
+                    {balance.allocation.rental > 0 && (
+                      <div className="flex justify-between">
+                        <span>Tiền thuê còn thiếu:</span>
+                        <span className="font-semibold">{formatCurrencyVN(balance.allocation.rental)}</span>
+                      </div>
+                    )}
+                    {balance.allocation.deposit > 0 && (
+                      <div className="flex justify-between">
+                        <span>Tiền thế chấp:</span>
+                        <span className="font-semibold">{formatCurrencyVN(balance.allocation.deposit)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between border-t border-amber-200 pt-2 font-bold">
+                      <span>Cần thanh toán:</span>
+                      <span>{formatCurrencyVN(balance.amount)}</span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={handlePayBalance}
+                    disabled={payingBalance}
+                    className="w-full bg-gradient-to-r from-amber-500 to-amber-600 text-white py-3 rounded-xl font-bold hover:from-amber-600 hover:to-amber-700 disabled:opacity-60 shadow-md transition-all flex items-center justify-center gap-2"
+                  >
+                    <CreditCard size={20} />
+                    {payingBalance ? 'Đang chuyển đến cổng thanh toán...' : 'Thanh toán phần còn lại'}
+                  </button>
+                  {balanceError && <p className="text-sm text-red-600 mt-2">{balanceError}</p>}
+                  <p className="text-xs text-amber-700 mt-2">
+                    Bạn cũng có thể thanh toán trực tiếp khi nhận xe. Số tiền do hệ thống tính, không cần nhập.
+                  </p>
                 </div>
               )}
 
