@@ -3,6 +3,7 @@ import vnpayService from '../services/vnpayService.js';
 import { registerVnpayOrder, processVnpayCallback, ipnErrorResponse } from '../services/vnpayCallbackService.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
 import { computePaymentAllocation, getBalanceBlockReason, planBalancePayment } from '../services/payment/bookingLedger.js';
+import { getOrderPurpose, purposeQuery } from '../services/payment/orderPurpose.js';
 import { isMockPaymentEnabled, buildMockPaymentUrl } from '../services/mockPayment.js';
 
 const BALANCE_ERRORS = {
@@ -141,14 +142,15 @@ export const vnpayReturn = async (req, res) => {
       return res.redirect(`${process.env.CLIENT_URL}/payment/failed?message=Chu%20ky%20khong%20hop%20le`);
     }
     const result = await processVerifiedCallback(verified);
+    const purpose = result.outcome === 'failed' ? 'checkout' : await getOrderPurpose(verified.orderId);
     if (result.outcome === 'reconciliation_required') {
-      return res.redirect(`${process.env.CLIENT_URL}/payment/success?bookingId=${verified.bookingId}&reconciliation=required`);
+      return res.redirect(`${process.env.CLIENT_URL}/payment/success?bookingId=${verified.bookingId}&reconciliation=required${purposeQuery(purpose)}`);
     }
     if (result.outcome === 'failed') {
       const message = vnpayService.getResponseMessage(verified.result.responseCode);
       return res.redirect(`${process.env.CLIENT_URL}/payment/failed?message=${encodeURIComponent(message)}&bookingId=${verified.bookingId}`);
     }
-    return res.redirect(`${process.env.CLIENT_URL}/payment/success?bookingId=${verified.bookingId}&amount=${verified.result.amount}`);
+    return res.redirect(`${process.env.CLIENT_URL}/payment/success?bookingId=${verified.bookingId}&amount=${verified.result.amount}${purposeQuery(purpose)}`);
   } catch (error) {
     if (error?.code === 'BOOKING_NOT_FOUND') {
       return res.redirect(`${process.env.CLIENT_URL}/payment/failed?message=Khong%20tim%20thay%20booking`);

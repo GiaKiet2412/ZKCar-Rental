@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
-import { getBookingFinancialSummary } from '../services/payment/bookingLedger.js';
+import { getBookingFinancialSummary, getBalanceBlockReason, planBalancePayment } from '../services/payment/bookingLedger.js';
 import { collectBalanceAtPickup, CollectionError } from '../services/payment/pickupCollection.js';
 
 const moneyView = (booking) => ({
@@ -29,6 +29,26 @@ export const getBookingPaymentSummary = async (req, res) => {
   } catch (error) {
     console.error('Error getting booking payment summary:', error);
     return res.status(500).json({ success: false, message: 'Lỗi khi lấy sổ thu chi của đơn' });
+  }
+};
+
+// Khách: số tiền còn phải trả (tiền thuê còn thiếu + thế chấp) và có thể trả ngay qua cổng thanh toán hay không.
+// Chỉ trả về khi chủ đơn / khách có mã truy cập (route có requireBookingAccess).
+export const getBalanceDue = async (req, res) => {
+  try {
+    const booking = await Booking.findById(req.params.id);
+    if (!booking) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn đặt xe' });
+
+    const blocked = getBalanceBlockReason(booking);
+    if (blocked) return res.json({ success: true, payable: false, reason: blocked });
+
+    const records = await BookingPaymentRecord.find({ booking: booking._id }).lean();
+    const plan = planBalancePayment(booking, records);
+    if (!plan.ok) return res.json({ success: true, payable: false, reason: plan.code });
+    return res.json({ success: true, payable: true, amount: plan.amount, allocation: plan.allocation });
+  } catch (error) {
+    console.error('Error getting balance due:', error);
+    return res.status(500).json({ success: false, message: 'Lỗi khi lấy số tiền còn phải trả' });
   }
 };
 
