@@ -33,6 +33,8 @@ const vehicleSchema = new mongoose.Schema(
         },
       },
     ],
+    // Chỉ dùng để khóa xe khi chốt thanh toán (services/booking/vehicleAvailability.js).
+    settlementLockVersion: { type: Number, select: false },
   },
   { timestamps: true }
 );
