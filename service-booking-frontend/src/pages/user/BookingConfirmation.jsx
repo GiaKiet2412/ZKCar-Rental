@@ -5,6 +5,7 @@ import API from '../../api/axios';
 import { formatCurrencyVN } from '../../utils/formatUtils';
 import { getImageUrl } from '../../utils/imageUtils';
 import Header from '../../components/user/Header';
+import { getDueAtPickup } from '../../utils/holdPaymentUtils';
 
 const BookingConfirmation = () => {
   const navigate = useNavigate();
@@ -117,7 +118,8 @@ const BookingConfirmation = () => {
     return `${hours}:${minutes}, ${day}/${month}/${year}`;
   };
 
-  const totalPayOnPickup = totalRounded + depositAmount - holdFee;
+  const dueAtPickup = getDueAtPickup(totalRounded, depositAmount, holdFee);
+  const totalPayOnPickup = dueAtPickup.total;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -320,7 +322,7 @@ const BookingConfirmation = () => {
                           {formatCurrencyVN(holdFee)}
                         </p>
                         <p className="text-xs text-gray-600">
-                          Tiền này để xác nhận đơn thuê và giữ xe, sẽ được trừ vào tiền thế chấp khi nhận xe.
+                          Tiền này để xác nhận đơn thuê và giữ xe, sẽ được trừ vào tiền thuê.
                         </p>
                       </div>
                     </div>
@@ -342,19 +344,19 @@ const BookingConfirmation = () => {
                         
                         <div className="space-y-2 text-sm">
                           <div className="flex justify-between">
-                            <span className="text-gray-600">Tiền thuê:</span>
-                            <span className="font-medium">{formatCurrencyVN(totalRounded)}</span>
+                            <span className="text-gray-600">Tiền thuê còn lại:</span>
+                            <div className="text-right">
+                              <span className="line-through text-gray-400 mr-2">
+                                {formatCurrencyVN(totalRounded)}
+                              </span>
+                              <span className="font-medium text-green-600">
+                                {formatCurrencyVN(dueAtPickup.rental)}
+                              </span>
+                            </div>
                           </div>
                           <div className="flex justify-between">
                             <span className="text-gray-600">Tiền thế chấp:</span>
-                            <div className="text-right">
-                              <span className="line-through text-gray-400 mr-2">
-                                {formatCurrencyVN(depositAmount)}
-                              </span>
-                              <span className="font-medium text-green-600">
-                                {formatCurrencyVN(depositAmount - holdFee)}
-                              </span>
-                            </div>
+                            <span className="font-medium">{formatCurrencyVN(depositAmount)}</span>
                           </div>
                           <p className="text-xs text-gray-500 italic mt-2">
                             Tiền thế chấp sẽ hoàn lại khi trả xe
