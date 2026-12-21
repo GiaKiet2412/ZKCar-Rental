@@ -1,4 +1,5 @@
 import Booking from '../../models/Booking.js';
+import Vehicle from '../../models/Vehicle.js';
 
 // Khoảng đệm trước/sau mỗi chuyến, dùng chung cho kiểm tra lúc tạo đơn và lúc chốt thanh toán.
 export const BUFFER_HOURS = 1;
@@ -20,7 +21,17 @@ export const buildConflictQuery = ({ vehicleId, pickupDate, returnDate, excludeB
   return query;
 };
 
-export const findConflictingPaidBooking = ({ session, ...args }) => {
-  const query = Booking.findOne(buildConflictQuery(args));
-  return session ? query.session(session) : query;
+// Hai giao dịch chốt thanh toán cho hai đơn khác nhau của cùng một xe không đụng nhau ở đâu cả, nên cả hai đều
+// có thể thấy "xe còn trống". Ghi vào cùng một document xe buộc MongoDB cho chạy lần lượt: giao dịch đến sau bị
+// write conflict, được withTransaction chạy lại và lúc đó thấy đơn vừa được xác nhận.
+const lockVehicleForSettlement = (vehicleId, session) => Vehicle.updateOne(
+  { _id: vehicleId },
+  { $inc: { settlementLockVersion: 1 } },
+  { session, timestamps: false }
+);
+
+export const findConflictingPaidBooking = async ({ session, ...args }) => {
+  if (!session) return Booking.findOne(buildConflictQuery(args));
+  await lockVehicleForSettlement(args.vehicleId, session);
+  return Booking.findOne(buildConflictQuery(args)).session(session);
 };
