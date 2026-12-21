@@ -12,6 +12,8 @@ const PaymentSuccess = () => {
   const amount = searchParams.get('amount');
   // reconciliation=required: hệ thống đã nhận tiền nhưng không thể xác nhận đơn (ví dụ xe đã có người đặt trùng giờ)
   const reconciliationParam = searchParams.get('reconciliation') === 'required';
+  // purpose=balance: khách vừa trả phần còn lại của đơn đã xác nhận (không phải thanh toán khi đặt xe)
+  const isBalancePayment = searchParams.get('purpose') === 'balance';
   
   const [booking, setBooking] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -103,10 +105,14 @@ const PaymentSuccess = () => {
                 <AlertTriangle className="text-amber-600" size={48} />
               </div>
               <h1 className="text-3xl font-bold text-gray-800 mb-2">
-                Đã nhận thanh toán, đơn chưa được xác nhận
+                {isBalancePayment
+                  ? 'Đã nhận thanh toán, chưa ghi nhận được vào đơn'
+                  : 'Đã nhận thanh toán, đơn chưa được xác nhận'}
               </h1>
               <p className="text-gray-600">
-                Rất tiếc, xe không còn trống trong khung giờ bạn chọn. Chúng tôi sẽ liên hệ với bạn và hoàn tiền.
+                {isBalancePayment
+                  ? 'Rất tiếc, khoản thanh toán này chưa thể ghi nhận vào đơn của bạn (ví dụ đơn đã được thanh toán đủ hoặc đã bị hủy). Chúng tôi sẽ liên hệ với bạn và hoàn tiền.'
+                  : 'Rất tiếc, xe không còn trống trong khung giờ bạn chọn. Chúng tôi sẽ liên hệ với bạn và hoàn tiền.'}
               </p>
             </>
           ) : (
@@ -115,10 +121,12 @@ const PaymentSuccess = () => {
                 <CheckCircle className="text-green-600" size={48} />
               </div>
               <h1 className="text-3xl font-bold text-gray-800 mb-2">
-                Thanh toán thành công!
+                {isBalancePayment ? 'Thanh toán phần còn lại thành công!' : 'Thanh toán thành công!'}
               </h1>
               <p className="text-gray-600">
-                Cảm ơn bạn đã đặt xe tại KIETCAR
+                {isBalancePayment
+                  ? 'Cảm ơn bạn, đơn của bạn đã được thanh toán đủ'
+                  : 'Cảm ơn bạn đã đặt xe tại KIETCAR'}
               </p>
             </>
           )}
@@ -226,32 +234,35 @@ const PaymentSuccess = () => {
         {needsReview ? (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 mb-6">
             <h3 className="font-semibold text-gray-800 mb-3">Bạn cần làm gì?</h3>
-            <ul className="space-y-2 text-sm text-gray-700 list-disc pl-5">
-              <li>Đơn này chưa được xác nhận nên bạn chưa có xe để nhận.</li>
-              <li>Vui lòng không thanh toán lại cho đơn này.</li>
-              <li>Nhân viên sẽ liên hệ để hoàn tiền hoặc hỗ trợ bạn chọn xe/khung giờ khác.</li>
-            </ul>
+            {isBalancePayment ? (
+              <ul className="space-y-2 text-sm text-gray-700 list-disc pl-5">
+                <li>Khoản thanh toán này chưa được ghi nhận vào đơn của bạn.</li>
+                <li>Vui lòng không thanh toán lại cho khoản này.</li>
+                <li>Nhân viên sẽ liên hệ để hoàn lại khoản tiền này.</li>
+              </ul>
+            ) : (
+              <ul className="space-y-2 text-sm text-gray-700 list-disc pl-5">
+                <li>Đơn này chưa được xác nhận nên bạn chưa có xe để nhận.</li>
+                <li>Vui lòng không thanh toán lại cho đơn này.</li>
+                <li>Nhân viên sẽ liên hệ để hoàn tiền hoặc hỗ trợ bạn chọn xe/khung giờ khác.</li>
+              </ul>
+            )}
           </div>
         ) : (
         <div className="bg-blue-50 border border-blue-200 rounded-2xl p-6 mb-6">
           <h3 className="font-semibold text-gray-800 mb-3">Các bước tiếp theo:</h3>
           <ol className="space-y-2 text-sm text-gray-700">
-            <li className="flex gap-2">
-              <span className="font-semibold">1.</span>
-              <span>Chúng tôi đã gửi email xác nhận đến địa chỉ của bạn</span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-semibold">2.</span>
-              <span>Chuẩn bị CCCD và bằng lái xe khi nhận xe</span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-semibold">3.</span>
-              <span>Đến địa điểm nhận xe đúng giờ đã đặt</span>
-            </li>
-            <li className="flex gap-2">
-              <span className="font-semibold">4.</span>
-              <span>Kiểm tra xe kỹ và ký biên bản bàn giao</span>
-            </li>
+            {[
+              ...(isBalancePayment ? [] : ['Chúng tôi đã gửi email xác nhận đến địa chỉ của bạn']),
+              'Chuẩn bị CCCD và bằng lái xe khi nhận xe',
+              'Đến địa điểm nhận xe đúng giờ đã đặt',
+              'Kiểm tra xe kỹ và ký biên bản bàn giao'
+            ].map((step, index) => (
+              <li key={step} className="flex gap-2">
+                <span className="font-semibold">{index + 1}.</span>
+                <span>{step}</span>
+              </li>
+            ))}
           </ol>
         </div>
         )}

@@ -113,7 +113,9 @@ export const buildMockCallback = ({ event, result, now = new Date() }) => {
 };
 
 // Client-side path the browser is sent to after the simulated payment.
-export const buildMockRedirect = ({ outcome, bookingId, amount, result }) => {
+export const buildMockRedirect = ({ outcome, bookingId, amount, result, purpose }) => {
+  // Thanh toán phần còn lại: trang kết quả cần biết để không nói như thanh toán khi đặt xe.
+  const purposeQuery = purpose === 'balance' ? '&purpose=balance' : '';
   const id = encodeURIComponent(String(bookingId));
   if (outcome === 'failed') {
     const message = result === 'cancel'
@@ -122,7 +124,7 @@ export const buildMockRedirect = ({ outcome, bookingId, amount, result }) => {
     return `/payment/failed?message=${encodeURIComponent(message)}&bookingId=${id}`;
   }
   if (outcome === 'reconciliation_required') {
-    return `/payment/success?bookingId=${id}&reconciliation=required`;
+    return `/payment/success?bookingId=${id}&reconciliation=required${purposeQuery}`;
   }
-  return `/payment/success?bookingId=${id}&amount=${encodeURIComponent(String(amount))}`;
+  return `/payment/success?bookingId=${id}&amount=${encodeURIComponent(String(amount))}${purposeQuery}`;
 };

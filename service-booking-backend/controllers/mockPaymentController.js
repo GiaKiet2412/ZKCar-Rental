@@ -61,6 +61,7 @@ export const completeMockPayment = async (req, res) => {
         bookingId: callback.bookingId,
         amount: callback.amount,
         result,
+        purpose: event.purpose,
       }),
     });
   } catch (error) {

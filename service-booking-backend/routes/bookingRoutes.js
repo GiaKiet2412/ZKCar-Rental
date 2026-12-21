@@ -9,7 +9,7 @@ import {
   completeBooking,
   myBooking
 } from '../controllers/bookingController.js';
-import { getBookingPaymentSummary, collectBookingPayment } from '../controllers/bookingPaymentController.js';
+import { getBookingPaymentSummary, collectBookingPayment, getBalanceDue } from '../controllers/bookingPaymentController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
 import { requireCollectedPayments } from '../middleware/requireCollectedPayments.js';
 import { enforceServerQuote } from '../middleware/enforceServerQuote.js';
@@ -28,6 +28,7 @@ router.post('/:id/collect-payment', protect, checkRole('admin'), collectBookingP
 // User routes - CHO PHÉP GUEST TẠO BOOKING
 router.get('/my-bookings', protect, myBooking);
 router.post('/', optionalAuth, enforceServerQuote, issueBookingAccessToken, createBooking);
+router.get('/:id/balance-due', optionalAuth, requireBookingAccess((req) => req.params.id), getBalanceDue);
 router.get('/:id', optionalAuth, requireBookingAccess((req) => req.params.id), getBookingById);
 router.patch('/:id/cancel', protect, cancelBooking);
 
