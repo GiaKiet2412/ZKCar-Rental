@@ -5,6 +5,7 @@ import { persistBookingWithCoupon, releaseCouponForBooking } from '../services/c
 import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
 import emailService from '../services/emailService.js';
+import { BookingUnderReviewError, sendUnderReview } from '../middleware/blockWhenUnderReview.js';
 
 const BUFFER_HOURS = 1;
 
@@ -516,6 +517,9 @@ export const updateBookingStatus = async (req, res) => {
       await session.withTransaction(async () => {
         const current = await Booking.findById(id).session(session);
         if (!current) return;
+        // Kiểm tra trong cùng snapshot với lần ghi: nếu callback gắn cờ needsReview cùng lúc, một bên bị write conflict,
+        // chạy lại và thấy cờ này.
+        if (current.needsReview) throw new BookingUnderReviewError();
         current.status = status;
         await current.save({ session });
         if (status === 'cancelled') await releaseCouponForBooking({ bookingId: current._id, session });
@@ -541,6 +545,7 @@ export const updateBookingStatus = async (req, res) => {
       booking
     });
   } catch (err) {
+    if (err instanceof BookingUnderReviewError) return sendUnderReview(res);
     console.error('Error updating booking status:', err);
     res.status(500).json({ 
       success: false,
@@ -578,6 +583,7 @@ export const cancelBooking = async (req, res) => {
       await session.withTransaction(async () => {
         const current = await Booking.findById(id).session(session);
         if (!current) throw new Error('BOOKING_NOT_FOUND');
+        if (current.needsReview) throw new BookingUnderReviewError();
         if (current.status !== 'pending' && current.paymentStatus === 'paid') throw new Error('BOOKING_ALREADY_PAID');
         current.status = 'cancelled';
         await current.save({ session });
@@ -608,6 +614,7 @@ export const cancelBooking = async (req, res) => {
       booking
     });
   } catch (err) {
+    if (err instanceof BookingUnderReviewError) return sendUnderReview(res);
     if (err.message === 'BOOKING_ALREADY_PAID') return res.status(400).json({ message: 'Không thể hủy booking đã thanh toán. Vui lòng liên hệ hỗ trợ.' });
     console.error('Error cancelling booking:', err);
     res.status(500).json({ 
@@ -621,20 +628,24 @@ export const completeBooking = async (req, res) => {
   try {
     const { id } = req.params;
     
-    const booking = await Booking.findById(id);
+    // Một lệnh cập nhật có điều kiện: đơn đang needsReview hoặc sai trạng thái thì không bị ghi, kể cả khi
+    // cờ needsReview được gắn đúng lúc này.
+    const booking = await Booking.findOneAndUpdate(
+      { _id: id, needsReview: { $ne: true }, status: { $in: ['confirmed', 'ongoing'] } },
+      { $set: { status: 'completed' } },
+      { new: true }
+    );
 
     if (!booking) {
-      return res.status(404).json({ message: 'Không tìm thấy booking' });
-    }
-
-    if (!['confirmed', 'ongoing'].includes(booking.status)) {
+      const existing = await Booking.findById(id).select('needsReview').lean();
+      if (!existing) {
+        return res.status(404).json({ message: 'Không tìm thấy booking' });
+      }
+      if (existing.needsReview) return sendUnderReview(res);
       return res.status(400).json({ 
         message: 'Chỉ có thể hoàn thành booking đã xác nhận hoặc đang diễn ra' 
       });
     }
-
-    booking.status = 'completed';
-    await booking.save();
 
     if (booking.user) {
       await User.findByIdAndUpdate(booking.user, {
