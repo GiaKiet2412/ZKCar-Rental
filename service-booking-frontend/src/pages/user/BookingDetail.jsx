@@ -4,6 +4,7 @@ import { CheckCircle, XCircle, Calendar, MapPin, CreditCard, Clock, AlertCircle,
 import API from '../../api/axios';
 import { formatCurrencyVN } from '../../utils/formatUtils';
 import { getImageUrl } from '../../utils/imageUtils';
+import { getDueAtPickup } from '../../utils/holdPaymentUtils';
 
 const BookingDetail = () => {
   const { bookingId } = useParams();
@@ -386,7 +387,7 @@ const BookingDetail = () => {
                 {booking.paymentType === 'hold' && (
                   <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-xs text-amber-700">
                     <p className="font-semibold mb-1">Lưu ý về phí giữ chỗ:</p>
-                    <p>Phí giữ chỗ {formatCurrencyVN(holdFee)} được tính riêng để đặt cọc trước. Số tiền này sẽ được trừ vào tổng tiền khi nhận xe.</p>
+                    <p>Phí giữ chỗ {formatCurrencyVN(holdFee)} dùng để xác nhận và giữ xe, được trừ vào tiền thuê. Tiền thế chấp không thay đổi.</p>
                   </div>
                 )}
               </div>
@@ -428,13 +429,13 @@ const BookingDetail = () => {
                       <div className="flex justify-between font-bold text-base mb-2">
                         <span className="text-blue-800">Còn lại phải trả khi nhận xe:</span>
                         <span className="text-blue-900 text-lg">
-                          {formatCurrencyVN(grandTotal - holdFee)}
+                          {formatCurrencyVN(getDueAtPickup(booking.finalAmount, depositAmount, holdFee).total)}
                         </span>
                       </div>
                       <div className="text-xs text-blue-600 space-y-1 pl-4">
-                        <p>Phí thuê xe: {formatCurrencyVN(booking.finalAmount)}</p>
+                        <p>Tiền thuê còn lại: {formatCurrencyVN(getDueAtPickup(booking.finalAmount, depositAmount, holdFee).rental)}</p>
                         <p>Tiền thế chấp: {formatCurrencyVN(depositAmount)}</p>
-                        <p className="font-semibold pt-1">Tổng: {formatCurrencyVN(grandTotal - holdFee)}</p>
+                        <p className="font-semibold pt-1">Tổng: {formatCurrencyVN(getDueAtPickup(booking.finalAmount, depositAmount, holdFee).total)}</p>
                       </div>
                     </div>
                   </div>

@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { CreditCard, ChevronRight, Shield, Clock, AlertCircle, Copy, CheckCircle, DollarSign } from 'lucide-react';
 import API from '../../api/axios';
 import { formatCurrencyVN } from '../../utils/formatUtils';
+import { getDueAtPickup } from '../../utils/holdPaymentUtils';
 
 const PaymentPage = () => {
   const { bookingId } = useParams();
@@ -139,7 +140,7 @@ const PaymentPage = () => {
   const totalFullPayment = booking.finalAmount + booking.depositAmount;
   const totalPayOnPickup = paymentOption === 'full' 
     ? 0 
-    : booking.finalAmount + booking.depositAmount - booking.holdFee;
+    : getDueAtPickup(booking.finalAmount, booking.depositAmount, booking.holdFee).total;
 
   return (
     <div className="min-h-screen bg-gray-50 py-8">
@@ -335,7 +336,7 @@ const PaymentPage = () => {
                       {formatCurrencyVN(booking.holdFee)}
                     </p>
                     <p className="text-xs text-gray-600 mt-2">
-                      Tiền giữ chỗ sẽ được trừ vào tiền thế chấp
+                      Tiền giữ chỗ sẽ được trừ vào tiền thuê
                     </p>
                   </div>
 
@@ -348,13 +349,15 @@ const PaymentPage = () => {
                     </p>
                     <div className="mt-3 space-y-2 text-xs">
                       <div className="flex justify-between">
-                        <span className="text-gray-600">Tiền thuê:</span>
-                        <span className="font-medium">{formatCurrencyVN(booking.finalAmount)}</span>
+                        <span className="text-gray-600">Tiền thuê còn lại:</span>
+                        <span className="font-medium text-green-600">
+                          {formatCurrencyVN(getDueAtPickup(booking.finalAmount, booking.depositAmount, booking.holdFee).rental)}
+                        </span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-gray-600">Tiền thế chấp còn lại:</span>
-                        <span className="font-medium text-green-600">
-                          {formatCurrencyVN(booking.depositAmount - booking.holdFee)}
+                        <span className="text-gray-600">Tiền thế chấp:</span>
+                        <span className="font-medium">
+                          {formatCurrencyVN(booking.depositAmount)}
                         </span>
                       </div>
                     </div>
