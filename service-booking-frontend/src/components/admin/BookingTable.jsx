@@ -56,20 +56,20 @@ const BookingTable = ({
   };
 
   const canUpdateToConfirmed = (booking) => {
-    return booking.status === "pending" && booking.paymentStatus === "paid";
+    return booking.status === "pending" && booking.paymentStatus === "paid" && !booking.needsReview;
   };
 
   // Đơn có sổ thu chi đầy đủ còn khoản chưa thu: phải ghi nhận thu tiền (trong chi tiết đơn) trước khi giao xe.
   const needsCollection = (booking) => {
-    return booking.status === "confirmed" && booking.ledgerVersion >= 1 && booking.remainingAmount > 0;
+    return booking.status === "confirmed" && booking.ledgerVersion >= 1 && booking.remainingAmount > 0 && !booking.needsReview;
   };
 
   const canUpdateToOngoing = (booking) => {
-    return booking.status === "confirmed" && !needsCollection(booking);
+    return booking.status === "confirmed" && !booking.needsReview && !needsCollection(booking);
   };
 
   const canComplete = (booking) => {
-    return ["confirmed", "ongoing"].includes(booking.status) && !needsCollection(booking);
+    return ["confirmed", "ongoing"].includes(booking.status) && !booking.needsReview && !needsCollection(booking);
   };
 
   if (bookings.length === 0) {
@@ -229,6 +229,15 @@ const BookingTable = ({
                       <FaEye size={16} />
                     </button>
                     
+                    {booking.needsReview && (
+                      <span
+                        className="text-xs font-semibold text-red-700 whitespace-nowrap cursor-help"
+                        title="Đơn đang chờ đối soát: tạm khóa xác nhận, bắt đầu chuyến, hoàn thành và hủy đơn."
+                      >
+                        Chờ đối soát
+                      </span>
+                    )}
+
                     {canUpdateToConfirmed(booking) && (
                       <button
                         onClick={() => onUpdateStatus(booking._id, "confirmed")}
@@ -269,7 +278,7 @@ const BookingTable = ({
                       </button>
                     )}
                     
-                    {booking.status === "pending" && (
+                    {booking.status === "pending" && !booking.needsReview && (
                       <button
                         onClick={() => onUpdateStatus(booking._id, "cancelled")}
                         className="text-red-600 hover:text-red-900 p-2 rounded-md hover:bg-red-50 transition"
