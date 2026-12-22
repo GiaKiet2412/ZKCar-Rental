@@ -37,7 +37,7 @@ const BookingDetailModal = ({
   const amountToCollect = paymentSummary?.ledgerComplete
     ? paymentSummary.rental.outstanding + paymentSummary.deposit.outstanding
     : 0;
-  const mustCollectFirst = booking.status === "confirmed" && amountToCollect > 0;
+  const mustCollectFirst = booking.status === "confirmed" && amountToCollect > 0 && !booking.needsReview;
 
   const handleCollected = async (options) => {
     await loadPaymentSummary();
@@ -86,15 +86,15 @@ const BookingDetailModal = ({
   };
 
   const canUpdateToConfirmed = () => {
-    return booking.status === "pending" && booking.paymentStatus === "paid";
+    return booking.status === "pending" && booking.paymentStatus === "paid" && !booking.needsReview;
   };
 
   const canUpdateToOngoing = () => {
-    return booking.status === "confirmed" && !mustCollectFirst;
+    return booking.status === "confirmed" && !booking.needsReview && !mustCollectFirst;
   };
 
   const canComplete = () => {
-    return ["confirmed", "ongoing"].includes(booking.status) && !mustCollectFirst;
+    return ["confirmed", "ongoing"].includes(booking.status) && !booking.needsReview && !mustCollectFirst;
   };
 
   return (
@@ -120,6 +120,10 @@ const BookingDetailModal = ({
               <div>
                 <p className="font-semibold text-red-800">Cần xử lý</p>
                 <p className="text-sm text-red-700">{getReviewReasonText(booking.reviewReason)}</p>
+                <p className="text-sm text-red-700 mt-2">
+                  Đơn đang chờ đối soát nên tạm khóa xác nhận, bắt đầu chuyến, hoàn thành và hủy đơn.
+                  Khoản tiền đã nhận được giữ nguyên trong sổ thu chi, chưa được hoàn lại.
+                </p>
               </div>
             </div>
           )}
@@ -177,7 +181,7 @@ const BookingDetailModal = ({
                 </span>
               )}
 
-              {booking.status === "pending" && (
+              {booking.status === "pending" && !booking.needsReview && (
                 <button
                   onClick={() => onUpdateStatus(booking._id, "cancelled")}
                   className="px-4 py-2 bg-red-500 text-white rounded-md hover:bg-red-600"
