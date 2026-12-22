@@ -12,6 +12,7 @@ import {
 import { getBookingPaymentSummary, collectBookingPayment, getBalanceDue } from '../controllers/bookingPaymentController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
 import { requireCollectedPayments } from '../middleware/requireCollectedPayments.js';
+import { blockWhenUnderReview } from '../middleware/blockWhenUnderReview.js';
 import { enforceServerQuote } from '../middleware/enforceServerQuote.js';
 import { issueBookingAccessToken, requireBookingAccess } from '../middleware/bookingAccess.js';
 
@@ -20,8 +21,8 @@ const router = express.Router();
 // Admin routes - PHẢI ĐẶT TRƯỚC các route có :id
 router.get('/admin/all', protect, checkRole('admin'), getAllBookings);
 router.get('/admin/statistics', protect, checkRole('admin'), getBookingStatistics);
-router.patch('/:id/status', protect, checkRole('admin'), requireCollectedPayments(), updateBookingStatus);
-router.patch('/:id/complete', protect, checkRole('admin'), requireCollectedPayments({ always: true }), completeBooking);
+router.patch('/:id/status', protect, checkRole('admin'), blockWhenUnderReview, requireCollectedPayments(), updateBookingStatus);
+router.patch('/:id/complete', protect, checkRole('admin'), blockWhenUnderReview, requireCollectedPayments({ always: true }), completeBooking);
 router.get('/:id/payment-summary', protect, checkRole('admin'), getBookingPaymentSummary);
 router.post('/:id/collect-payment', protect, checkRole('admin'), collectBookingPayment);
 
@@ -30,6 +31,6 @@ router.get('/my-bookings', protect, myBooking);
 router.post('/', optionalAuth, enforceServerQuote, issueBookingAccessToken, createBooking);
 router.get('/:id/balance-due', optionalAuth, requireBookingAccess((req) => req.params.id), getBalanceDue);
 router.get('/:id', optionalAuth, requireBookingAccess((req) => req.params.id), getBookingById);
-router.patch('/:id/cancel', protect, cancelBooking);
+router.patch('/:id/cancel', protect, blockWhenUnderReview, cancelBooking);
 
 export default router;
