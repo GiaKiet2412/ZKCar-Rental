@@ -1,19 +1,21 @@
 import BookingPaymentRecord, { LEDGER_COMPONENTS } from '../../models/BookingPaymentRecord.js';
 
-// Cách chia tiền của một lệnh thanh toán online. Chỉ có hai cách thanh toán:
-//  - hold: chỉ trả phí giữ chỗ (tính vào tiền thuê); phần thuê còn lại và thế chấp trả khi nhận xe.
-//  - full: trả đủ tiền thuê và tiền thế chấp.
+// Cách chia tiền của một lệnh thanh toán online lúc đặt xe. Chỉ có hai cách thanh toán:
+//  - hold: chỉ trả phí giữ chỗ (tính vào tiền thuê); phần thuê còn lại trả khi nhận xe.
+//  - full: trả đủ tiền thuê. Tiền thế chấp là khoản riêng, không nằm trong lệnh thanh toán lúc đặt xe;
+//    mặc định thu khi nhận xe (hoặc khách trả trước qua "thanh toán phần còn lại").
 // Tiền thế chấp chỉ được thu trọn một lần (0 hoặc đủ depositAmount), không thu một phần.
 export const computePaymentAllocation = (booking, paymentType) => (
   paymentType === 'full'
-    ? { rental: booking.finalAmount, deposit: booking.depositAmount || 0 }
+    ? { rental: booking.finalAmount, deposit: 0 }
     : { rental: booking.holdFee, deposit: 0 }
 );
 
 // Dùng cho lệnh thanh toán tạo trước khi có sổ (không lưu allocation): suy ra theo đúng quy tắc cũ,
 // vì trước đây số tiền chỉ có thể bằng phí giữ chỗ hoặc bằng tiền thuê + thế chấp.
+// Lệnh "trả đủ" cũ gồm cả thế chấp, khác với lệnh trả đủ hiện tại (chỉ tiền thuê), nên giữ riêng quy tắc cũ ở đây.
 export const inferAllocationFromAmount = (booking, amount) => {
-  const full = computePaymentAllocation(booking, 'full');
+  const full = { rental: booking.finalAmount, deposit: booking.depositAmount || 0 };
   if (amount === full.rental + full.deposit) return full;
   const hold = computePaymentAllocation(booking, 'hold');
   if (amount === hold.rental) return hold;
