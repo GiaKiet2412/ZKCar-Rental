@@ -49,7 +49,7 @@ const BookingTable = ({
 
     // Nếu đã thanh toán, hiển thị chi tiết
     if (booking.paymentType === 'hold') {
-      return `Đã cọc ${formatCurrency(booking.paidAmount || booking.holdFee)}`;
+      return `Đã giữ chỗ ${formatCurrency(booking.paidAmount || booking.holdFee)}`;
     } else {
       return `Đã thanh toán ${formatCurrency(booking.paidAmount)}`;
     }
@@ -168,9 +168,9 @@ const BookingTable = ({
                         Giảm: {formatCurrency(booking.discountAmount)}
                       </div>
                     )}
-                    {booking.paymentType === 'hold' && (
+                    {booking.depositAmount > 0 && (
                       <div className="text-xs text-blue-600 mt-1">
-                        + Cọc: {formatCurrency(booking.depositAmount || 3000000)}
+                        Thế chấp (riêng): {formatCurrency(booking.depositAmount)}
                       </div>
                     )}
                   </div>
@@ -188,7 +188,7 @@ const BookingTable = ({
                     
                     {/* Hiển thị số tiền còn phải trả */}
                     {booking.paymentStatus === 'paid' && 
-                     booking.paymentType === 'hold' && 
+                     booking.status !== 'cancelled' && 
                      booking.remainingAmount > 0 && (
                       <div className="text-xs text-orange-600 font-medium flex items-center gap-1">
                         <FaInfoCircle size={10} />
