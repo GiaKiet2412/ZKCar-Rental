@@ -91,7 +91,8 @@ const settleBalancePayment = async ({ current, currentEvent, bookingId, session 
   const remaining = (summary.rental.outstanding - allocation.rental) + (summary.deposit.outstanding - allocation.deposit);
   current.paidAmount = (current.paidAmount || 0) + currentEvent.amount;
   current.remainingAmount = remaining;
-  current.paymentType = remaining === 0 ? 'full' : 'hold';
+  // paymentType chỉ phản ánh tiền thuê: 'full' khi tiền thuê đã thu đủ (thế chấp không ảnh hưởng).
+  current.paymentType = summary.rental.outstanding - allocation.rental <= 0 ? 'full' : 'hold';
   await current.save({ session });
 
   currentEvent.status = 'settled';
@@ -244,7 +245,8 @@ export const processVnpayCallback = async ({
     const fullAmount = (current.finalAmount || 0) + (current.depositAmount || 0);
     current.paidAmount = currentEvent.amount;
     current.remainingAmount = Math.max(fullAmount - currentEvent.amount, 0);
-    current.paymentType = current.remainingAmount === 0 ? 'full' : 'hold';
+    // paymentType chỉ phản ánh tiền thuê: 'full' khi lệnh này đã trả đủ tiền thuê (thế chấp không ảnh hưởng).
+    current.paymentType = getEventAllocation(current, currentEvent).rental >= (current.finalAmount || 0) ? 'full' : 'hold';
 
     current.paymentStatus = 'paid';
     current.status = 'confirmed';
