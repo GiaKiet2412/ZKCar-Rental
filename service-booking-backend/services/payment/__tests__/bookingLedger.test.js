@@ -10,12 +10,12 @@ import {
 const booking = { _id: 'b1', finalAmount: 2000000, depositAmount: 3000000, holdFee: 500000 };
 const record = (component, type, amount, status = 'completed') => ({ component, type, amount, status });
 
-test('hold chỉ trả phí giữ chỗ vào tiền thuê; full trả đủ tiền thuê và thế chấp', () => {
+test('hold chỉ trả phí giữ chỗ vào tiền thuê; full chỉ trả đủ tiền thuê (thế chấp là khoản riêng)', () => {
   assert.deepEqual(computePaymentAllocation(booking, 'hold'), { rental: 500000, deposit: 0 });
-  assert.deepEqual(computePaymentAllocation(booking, 'full'), { rental: 2000000, deposit: 3000000 });
+  assert.deepEqual(computePaymentAllocation(booking, 'full'), { rental: 2000000, deposit: 0 });
 });
 
-test('lệnh cũ không có allocation được suy ra theo hai cách thanh toán cũ', () => {
+test('lệnh cũ không có allocation vẫn được suy ra theo quy tắc cũ (trả đủ cũ gồm cả thế chấp)', () => {
   assert.deepEqual(inferAllocationFromAmount(booking, 500000), { rental: 500000, deposit: 0 });
   assert.deepEqual(inferAllocationFromAmount(booking, 5000000), { rental: 2000000, deposit: 3000000 });
 });

@@ -113,11 +113,39 @@ test('starting or completing a trip requires every amount to be collected (Mongo
     assert.equal(await statusOf(booking), 'completed');
   });
 
-  await t.test('a booking fully paid online can start without any extra collection', async () => {
+  await t.test('a booking whose rental was paid online still needs the deposit before the trip starts', async () => {
     const booking = await newBooking();
     const orderId = `${booking._id}_FULL`;
     const event = await registerVnpayOrder({
-      booking, orderId, amount: 5000000, allocation: computePaymentAllocation(booking, 'full')
+      booking, orderId, amount: 2000000, allocation: computePaymentAllocation(booking, 'full')
+    });
+    ids.events.push(event._id);
+    await processVnpayCallback({
+      bookingId: booking._id.toString(), orderId, amount: 2000000, responseCode: '00',
+      transactionNo: `TX-${orderId}`, bankCode: 'TEST', payDate: '20261201070000'
+    });
+
+    const blocked = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    assert.equal(blocked.statusCode, 409);
+    assert.equal(blocked.body.code, 'payment_outstanding');
+    assert.deepEqual(blocked.body.outstanding, { rental: 0, deposit: 3000000 });
+    assert.equal(await statusOf(booking), 'confirmed');
+
+    await collectBalanceAtPickup({
+      bookingId: booking._id.toString(), actorId: new mongoose.Types.ObjectId(), method: 'cash',
+      idempotencyKey: `key-${new mongoose.Types.ObjectId()}`, expectedAmount: 3000000
+    });
+    const started = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    assert.equal(started.statusCode, 200);
+    assert.equal(await statusOf(booking), 'ongoing');
+    assert.equal((await Booking.findById(booking._id)).paymentType, 'full');
+  });
+
+  await t.test('a booking fully paid online before this change (rental + deposit) can start without any extra collection', async () => {
+    const booking = await newBooking();
+    const orderId = `${booking._id}_FULL`;
+    const event = await registerVnpayOrder({
+      booking, orderId, amount: 5000000, allocation: { rental: 2000000, deposit: 3000000 }
     });
     ids.events.push(event._id);
     await processVnpayCallback({
