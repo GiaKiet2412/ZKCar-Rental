@@ -60,7 +60,7 @@ test('payment ledger records online payments per component (MongoDB Replica Set)
   };
   const recordsOf = (booking) => BookingPaymentRecord.find({ booking: booking._id }).sort({ component: 1 }).lean();
 
-  await t.test('full payment is recorded as separate rental and deposit lines', async () => {
+  await t.test('full payment records the rental only and leaves the deposit outstanding', async () => {
     const booking = await makeBooking();
     const { event, result } = await pay(booking, 'full');
     const after = await Booking.findById(booking._id);
@@ -68,18 +68,41 @@ test('payment ledger records online payments per component (MongoDB Replica Set)
 
     assert.equal(result.outcome, 'settled');
     assert.deepEqual(records.map((r) => [r.component, r.type, r.amount, r.method, r.status]), [
-      ['deposit', 'payment', 3000000, 'vnpay', 'completed'],
       ['rental', 'payment', 2000000, 'vnpay', 'completed']
     ]);
     assert.ok(records.every((r) => r.providerEvent.toString() === event._id.toString()));
-    // Số liệu cũ vẫn như trước.
-    assert.equal(after.paidAmount, 5000000);
-    assert.equal(after.remainingAmount, 0);
+    // paymentType chỉ phản ánh tiền thuê; thế chấp còn phải thu khi nhận xe nên vẫn nằm trong remainingAmount.
+    assert.equal(after.paidAmount, 2000000);
+    assert.equal(after.remainingAmount, 3000000);
     assert.equal(after.paymentType, 'full');
     assert.equal(after.ledgerVersion, 1);
 
     const summary = await getBookingFinancialSummary(after);
     assert.equal(summary.ledgerComplete, true);
+    assert.equal(summary.rental.outstanding, 0);
+    assert.equal(summary.deposit.outstanding, 3000000);
+    assert.equal(summary.deposit.held, 0);
+  });
+
+  await t.test('a full order created before this change (rental + deposit) still settles both lines', async () => {
+    const booking = await makeBooking();
+    const orderId = `${booking._id}_OLDFULL`;
+    const allocation = { rental: 2000000, deposit: 3000000 };
+    const event = await registerVnpayOrder({ booking, orderId, amount: 5000000, allocation });
+    ids.events.push(event._id);
+    const result = await processVnpayCallback({
+      bookingId: booking._id.toString(), orderId, amount: 5000000, responseCode: '00',
+      transactionNo: `TX-${orderId}`, bankCode: 'TEST', payDate: '20261201070000'
+    });
+    const after = await Booking.findById(booking._id);
+    const records = await recordsOf(booking);
+
+    assert.equal(result.outcome, 'settled');
+    assert.deepEqual(records.map((r) => [r.component, r.amount]), [['deposit', 3000000], ['rental', 2000000]]);
+    assert.equal(after.paidAmount, 5000000);
+    assert.equal(after.remainingAmount, 0);
+    assert.equal(after.paymentType, 'full');
+    const summary = await getBookingFinancialSummary(after);
     assert.equal(summary.rental.outstanding, 0);
     assert.equal(summary.deposit.held, 3000000);
   });
@@ -105,7 +128,7 @@ test('payment ledger records online payments per component (MongoDB Replica Set)
   await t.test('the same successful callback reported repeatedly is recorded once', async () => {
     const booking = await makeBooking();
     await pay(booking, 'full', { callbacks: 3 });
-    assert.equal((await recordsOf(booking)).length, 2);
+    assert.equal((await recordsOf(booking)).length, 1);
   });
 
   await t.test('a payment that cannot confirm the booking is still recorded for later refund', async () => {

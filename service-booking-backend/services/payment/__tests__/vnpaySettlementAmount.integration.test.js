@@ -7,6 +7,7 @@ import CouponReservation from '../../../models/CouponReservation.js';
 import ProviderPaymentEvent from '../../../models/ProviderPaymentEvent.js';
 import Vehicle from '../../../models/Vehicle.js';
 import { processVnpayCallback, registerVnpayOrder } from '../../vnpayCallbackService.js';
+import { computePaymentAllocation } from '../bookingLedger.js';
 
 // Requires a MongoDB Replica Set: MONGODB_REPLICA_SET_TEST_URI.
 const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
@@ -29,18 +30,18 @@ test('settlement records the amount that was actually paid (MongoDB Replica Set)
   });
 
   // Mỗi đơn: finalAmount 90000 + depositAmount mặc định 3000000 = 3090000 phải trả đủ; giữ chỗ = holdFee mặc định.
-  const makeBooking = async () => {
+  const makeBooking = async (extra = {}) => {
     const booking = await Booking.create({
       vehicle: new mongoose.Types.ObjectId(), pickupDate: new Date(Date.now() + 86400000),
       returnDate: new Date(Date.now() + 172800000), originalAmount: 100000, finalAmount: 90000,
-      status: 'pending', paymentStatus: 'pending'
+      status: 'pending', paymentStatus: 'pending', ...extra
     });
     ids.bookings.push(booking._id);
     return booking;
   };
-  const registerOrder = async (booking, suffix, amount) => {
+  const registerOrder = async (booking, suffix, amount, allocation) => {
     const orderId = `${booking._id}_${suffix}`;
-    const event = await registerVnpayOrder({ booking, orderId, amount });
+    const event = await registerVnpayOrder({ booking, orderId, amount, allocation });
     ids.events.push(event._id);
     return orderId;
   };
@@ -51,13 +52,14 @@ test('settlement records the amount that was actually paid (MongoDB Replica Set)
     });
 
   await t.test('paying the older hold order after a full order was created keeps the hold amounts', async () => {
-    const booking = await makeBooking();
-    const fullAmount = booking.finalAmount + booking.depositAmount;
-    const holdOrder = await registerOrder(booking, 'HOLD', booking.holdFee);
-    await registerOrder(booking, 'FULL', fullAmount);
-    // createPaymentUrl của lệnh "trả đủ" (tạo sau) đã ghi đè các trường tiền của đơn
+    // Tiền thuê lớn hơn phí giữ chỗ: giữ chỗ mới trả một phần tiền thuê nên paymentType phải là 'hold'.
+    const booking = await makeBooking({ originalAmount: 2000000, finalAmount: 2000000 });
+    const totalDue = booking.finalAmount + booking.depositAmount;
+    const holdOrder = await registerOrder(booking, 'HOLD', booking.holdFee, computePaymentAllocation(booking, 'hold'));
+    await registerOrder(booking, 'FULL', booking.finalAmount, computePaymentAllocation(booking, 'full'));
+    // Đơn tạo trước thay đổi này: createPaymentUrl từng ghi đè các trường tiền của đơn trước khi khách trả.
     await Booking.updateOne({ _id: booking._id }, {
-      $set: { paymentType: 'full', paidAmount: fullAmount, remainingAmount: 0, vnpayOrderId: `${booking._id}_FULL` }
+      $set: { paymentType: 'full', paidAmount: booking.finalAmount, remainingAmount: 0, vnpayOrderId: `${booking._id}_FULL` }
     });
 
     const result = await pay(booking, holdOrder, booking.holdFee, 'HOLD-TX');
@@ -67,28 +69,41 @@ test('settlement records the amount that was actually paid (MongoDB Replica Set)
     assert.equal(after.paymentStatus, 'paid');
     assert.equal(after.paidAmount, booking.holdFee);
     assert.equal(after.paymentType, 'hold');
-    assert.equal(after.remainingAmount, fullAmount - booking.holdFee);
+    assert.equal(after.remainingAmount, totalDue - booking.holdFee);
     assert.equal(after.vnpayOrderId, holdOrder);
   });
 
-  await t.test('paying the full order after a hold order was created records a full payment', async () => {
+  await t.test('paying the full order after a hold order was created records a full (rental) payment', async () => {
     const booking = await makeBooking();
-    const fullAmount = booking.finalAmount + booking.depositAmount;
-    await registerOrder(booking, 'HOLD', booking.holdFee);
-    const fullOrder = await registerOrder(booking, 'FULL', fullAmount);
-    // lệnh "giữ chỗ" tạo sau cùng (khách quay lại chọn giữ chỗ) rồi khách vẫn trả lệnh "trả đủ" cũ
+    await registerOrder(booking, 'HOLD', booking.holdFee, computePaymentAllocation(booking, 'hold'));
+    const fullOrder = await registerOrder(booking, 'FULL', booking.finalAmount, computePaymentAllocation(booking, 'full'));
+    // Đơn tạo trước thay đổi này: lệnh "giữ chỗ" tạo sau cùng đã ghi đè các trường tiền của đơn
     await Booking.updateOne({ _id: booking._id }, {
-      $set: { paymentType: 'hold', paidAmount: booking.holdFee, remainingAmount: fullAmount - booking.holdFee }
+      $set: { paymentType: 'hold', paidAmount: booking.holdFee, remainingAmount: booking.finalAmount + booking.depositAmount - booking.holdFee }
     });
 
-    const result = await pay(booking, fullOrder, fullAmount, 'FULL-TX');
+    const result = await pay(booking, fullOrder, booking.finalAmount, 'FULL-TX');
     const after = await Booking.findById(booking._id);
 
     assert.equal(result.outcome, 'settled');
-    assert.equal(after.paidAmount, fullAmount);
+    assert.equal(after.paidAmount, booking.finalAmount);
+    assert.equal(after.paymentType, 'full');
+    assert.equal(after.remainingAmount, booking.depositAmount);
+    assert.equal(after.vnpayOrderId, fullOrder);
+  });
+
+  await t.test('a full order created before this change (rental + deposit) leaves nothing remaining', async () => {
+    const booking = await makeBooking();
+    const totalDue = booking.finalAmount + booking.depositAmount;
+    const oldOrder = await registerOrder(booking, 'OLDFULL', totalDue, { rental: booking.finalAmount, deposit: booking.depositAmount });
+
+    const result = await pay(booking, oldOrder, totalDue, 'OLDFULL-TX');
+    const after = await Booking.findById(booking._id);
+
+    assert.equal(result.outcome, 'settled');
+    assert.equal(after.paidAmount, totalDue);
     assert.equal(after.paymentType, 'full');
     assert.equal(after.remainingAmount, 0);
-    assert.equal(after.vnpayOrderId, fullOrder);
   });
 
   await t.test('a failure callback after a successful payment keeps the booking paid', async () => {
