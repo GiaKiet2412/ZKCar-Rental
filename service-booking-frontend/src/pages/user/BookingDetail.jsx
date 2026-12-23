@@ -5,6 +5,7 @@ import API from '../../api/axios';
 import { formatCurrencyVN } from '../../utils/formatUtils';
 import { getImageUrl } from '../../utils/imageUtils';
 import { getDueAtPickup } from '../../utils/holdPaymentUtils';
+import { getRecordedPayment, hasRecordedPayment } from '../../utils/paymentDisplayUtils';
 
 const BookingDetail = () => {
   const { bookingId } = useParams();
@@ -184,9 +185,15 @@ const BookingDetail = () => {
   
   const vehicleImagePath = booking.vehicle?.images?.[0] || booking.vehicle?.image;
   const vehicleImage = getImageUrl(vehicleImagePath);
-  const depositAmount = booking.depositAmount || 3000000;
+  const depositAmount = booking.depositAmount ?? 3000000;
   const holdFee = booking.holdFee || 500000;
-  const grandTotal = booking.finalAmount + depositAmount;
+  const paymentRecorded = hasRecordedPayment(booking);
+  const recorded = getRecordedPayment({ ...booking, depositAmount });
+  const awaitingPickup = ['pending', 'confirmed'].includes(booking.status);
+  const unpaidCheckout = !paymentRecorded && booking.status === 'pending' && !booking.needsReview;
+  // Thế chấp còn phải thu khi nhận xe: đơn chưa thanh toán, hoặc đã thanh toán nhưng còn khoản chưa thu.
+  const depositDueAtPickup = unpaidCheckout ||
+    (booking.paymentStatus === 'paid' && awaitingPickup && recorded.remaining > 0);
 
   return (
     <div className="min-h-screen bg-gray-50 py-8">
@@ -365,14 +372,14 @@ const BookingDetail = () => {
 
                 <div className="flex justify-between items-center pt-2 border-t">
                   <span className="font-semibold text-gray-700">Tạm tính:</span>
-                  <span className="font-bold text-gray-800">
+                  <span data-testid="rental-subtotal" className="font-bold text-gray-800">
                     {formatCurrencyVN(booking.finalAmount)}
                   </span>
                 </div>
               </div>
 
               <div className="space-y-3 mb-4 pb-4 border-b">
-                <h4 className="font-semibold text-gray-700 text-sm">Phí bổ sung</h4>
+                <h4 className="font-semibold text-gray-700 text-sm">Khoản riêng (không tính vào tiền thuê)</h4>
                 
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-600 flex items-center gap-1">
@@ -383,8 +390,11 @@ const BookingDetail = () => {
                     {formatCurrencyVN(depositAmount)}
                   </span>
                 </div>
+                {depositDueAtPickup && (
+                  <p className="text-xs text-gray-500">Thu khi nhận xe, được hoàn lại khi trả xe.</p>
+                )}
 
-                {booking.paymentType === 'hold' && (
+                {paymentRecorded && booking.paymentType === 'hold' && (
                   <div className="bg-amber-50 p-3 rounded-lg border border-amber-200 text-xs text-amber-700">
                     <p className="font-semibold mb-1">Lưu ý về phí giữ chỗ:</p>
                     <p>Phí giữ chỗ {formatCurrencyVN(holdFee)} dùng để xác nhận và giữ xe, được trừ vào tiền thuê. Tiền thế chấp không thay đổi.</p>
@@ -394,9 +404,9 @@ const BookingDetail = () => {
 
               <div className="bg-gradient-to-r from-green-50 to-green-100 p-4 rounded-xl border-2 border-green-200 mb-4">
                 <div className="flex justify-between items-center">
-                  <span className="text-base font-bold text-gray-800">TỔNG CỘNG:</span>
+                  <span className="text-base font-bold text-gray-800">TỔNG TIỀN THUÊ:</span>
                   <span className="text-2xl font-bold text-green-600">
-                    {formatCurrencyVN(grandTotal)}
+                    {formatCurrencyVN(booking.finalAmount)}
                   </span>
                 </div>
               </div>
@@ -411,16 +421,24 @@ const BookingDetail = () => {
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-semibold text-gray-700">Loại thanh toán:</span>
                   <span className="text-sm font-bold text-gray-800">
-                    {getPaymentTypeLabel(booking.paymentType)}
+                    {paymentRecorded ? getPaymentTypeLabel(booking.paymentType) : 'Chưa thanh toán'}
                   </span>
                 </div>
               </div>
 
-              {booking.paymentType === 'hold' && (
+              {unpaidCheckout && (
+                <div className="bg-blue-50 p-4 rounded-xl border-2 border-blue-200 mb-4 text-sm text-blue-800 space-y-1">
+                  <p className="font-semibold">Khi thanh toán, bạn chọn một trong hai:</p>
+                  <p>Giữ chỗ: {formatCurrencyVN(holdFee)} (trừ vào tiền thuê)</p>
+                  <p>Trả đủ tiền thuê: {formatCurrencyVN(booking.finalAmount)}</p>
+                </div>
+              )}
+
+              {booking.paymentStatus === 'paid' && awaitingPickup && booking.paymentType === 'hold' && (
                 <div className="bg-blue-50 p-4 rounded-xl border-2 border-blue-200 mb-4">
                   <div className="space-y-3">
                     <div className="flex justify-between text-sm">
-                      <span className="text-blue-700 font-medium">Phí giữ chỗ ({booking.paymentStatus === 'paid' ? 'đã trả' : 'chưa thanh toán'}):</span>
+                      <span className="text-blue-700 font-medium">Phí giữ chỗ (đã trả):</span>
                       <span className="text-blue-900 font-bold">
                         {formatCurrencyVN(holdFee)}
                       </span>
@@ -479,12 +497,25 @@ const BookingDetail = () => {
               )}
 
               {booking.paymentType === 'full' && booking.paymentStatus === 'paid' && (
-                <div className="bg-green-50 p-4 rounded-xl border-2 border-green-200 mb-4">
+                <div data-testid="paid-summary" className="bg-green-50 p-4 rounded-xl border-2 border-green-200 mb-4">
                   <div className="text-center">
-                    <p className="font-bold text-green-900 mb-1">Đã thanh toán toàn bộ</p>
-                    <p className="text-2xl font-bold text-green-600">
-                      {formatCurrencyVN(grandTotal)}
-                    </p>
+                    <p className="font-bold text-green-900 mb-1">Đã thanh toán đủ tiền thuê</p>
+                    {recorded.paidAmount !== null && (
+                      <>
+                        <p className="text-sm text-green-800">Tổng số tiền đã trả</p>
+                        <p className="text-2xl font-bold text-green-600">
+                          {formatCurrencyVN(recorded.paidAmount)}
+                        </p>
+                      </>
+                    )}
+                    {recorded.includesDeposit && (
+                      <p className="text-xs text-green-700 mt-1">Đã bao gồm tiền thế chấp</p>
+                    )}
+                    {depositDueAtPickup && (
+                      <p className="text-sm text-gray-700 mt-2">
+                        Còn phải trả khi nhận xe: {formatCurrencyVN(recorded.remaining)}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
@@ -528,7 +559,7 @@ const BookingDetail = () => {
                       <li>Thanh toán trong vòng 24h</li>
                       <li>Mang CCCD khi nhận xe</li>
                       <li>Kiểm tra xe kỹ trước khi nhận</li>
-                      {booking.paymentType === 'hold' && (
+                      {depositDueAtPickup && (
                         <li>Thanh toán số tiền còn lại khi nhận xe</li>
                       )}
                     </ul>
