@@ -28,7 +28,7 @@ const call = async (handler, req) => {
 
 const actions = {
   status: (id, status) => call(updateBookingStatus, { params: { id: String(id) }, body: { status } }),
-  cancel: (id) => call(cancelBooking, { params: { id: String(id) }, user: { _id: new mongoose.Types.ObjectId() }, body: {} }),
+  cancel: (id) => call(cancelBooking, { params: { id: String(id) }, user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, body: {} }),
   complete: (id) => call(completeBooking, { params: { id: String(id) }, body: {} })
 };
 

@@ -168,7 +168,8 @@ test('starting or completing a trip requires every amount to be collected (Mongo
   await t.test('cancelling is never blocked by the collection gate', async () => {
     const booking = await confirmedHoldBooking();
     const res = await call(updateBookingStatus, booking, { status: 'cancelled' });
-    assert.equal(res.statusCode, 200);
-    assert.equal(await statusOf(booking), 'cancelled');
+    // Cổng thu tiền không áp dụng cho hủy; đơn đã thanh toán bị chặn bởi quy tắc hủy (D2-0).
+    assert.equal(res.body.code, 'paid_booking');
+    assert.equal(await statusOf(booking), 'confirmed');
   });
 });
