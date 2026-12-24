@@ -29,39 +29,57 @@ const getBlockReason = ({ booking, cause, now, hasReceivedPayment }) => {
   return null;
 };
 
+const isVnd = (amount) => Number.isSafeInteger(amount) && amount > 0;
+
+// Đọc các khoản thu tiền thuê và số còn được hoàn của từng khoản. Trả null nếu sổ không nhất quán: dòng hoàn
+// không trỏ đúng khoản thu, khác thành phần, hoàn quá khoản gốc, hoặc số tiền không hợp lệ.
+const readRentalLedger = (records) => {
+  const payments = records.filter((record) => record.component === 'rental'
+    && record.type === 'payment' && record.status === 'completed');
+  if (!payments.every((payment) => isVnd(payment.amount))) return null;
+  const sources = new Map(payments.map((payment) => [String(payment._id), { payment, refundable: payment.amount }]));
+
+  let refunded = 0;
+  for (const row of records) {
+    // Dòng hoàn đang chờ cũng giữ chỗ số tiền của khoản gốc.
+    if (row.type === 'payment' || !['pending', 'completed'].includes(row.status)) continue;
+    const source = sources.get(String(row.parentRecord));
+    if (!source) {
+      // Hoàn/khấu trừ thế chấp không thuộc phạm vi này.
+      if (row.component !== 'rental') continue;
+      return null;
+    }
+    if (row.component !== 'rental' || row.type !== 'refund' || !isVnd(row.amount)) return null;
+    source.refundable -= row.amount;
+    if (source.refundable < 0) return null;
+    refunded += row.amount;
+  }
+  return { sources: [...sources.values()], collected: sum(payments), refunded };
+};
+
 export const buildRefundPreview = ({ booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false }) => {
   if (!REFUND_CAUSES.includes(cause)) return { ok: false, code: 'invalid_cause' };
   const blocked = getBlockReason({ booking, cause, now, hasReceivedPayment });
   if (blocked) return { ok: false, code: blocked };
 
-  const rental = records.filter((record) => record.component === 'rental');
-  const payments = rental.filter((record) => record.type === 'payment' && record.status === 'completed');
-  // Dòng hoàn đang chờ cũng giữ chỗ số tiền của khoản gốc.
-  const refunds = rental.filter((record) => record.type === 'refund' && ['pending', 'completed'].includes(record.status));
+  const ledger = readRentalLedger(records);
+  if (!ledger) return { ok: false, code: 'ledger_inconsistent' };
+  const { collected: rentalCollected, refunded: rentalRefunded } = ledger;
+  if (rentalCollected - rentalRefunded <= 0) return { ok: false, code: 'nothing_to_refund' };
+
+  // Tỷ lệ áp trên tổng tiền thuê đã thu; phần đã/đang hoàn được trừ vào mức đó.
+  const refundPercent = getRefundPercent({ booking, cause, now });
+  const refundAmount = Math.max(Math.round((rentalCollected * refundPercent) / 100) - rentalRefunded, 0);
 
   // Khoản thu mới nhất đứng trước.
-  const sources = payments
-    .slice()
-    .sort((a, b) => time(b.occurredAt) - time(a.occurredAt)
-      || time(b.createdAt) - time(a.createdAt)
-      || String(b._id).localeCompare(String(a._id)))
-    .map((payment) => ({
-      payment,
-      refundable: payment.amount - sum(refunds.filter((row) => String(row.parentRecord) === String(payment._id)))
-    }));
-
-  const rentalCollected = sum(payments);
-  const rentalRefunded = sum(refunds);
-  const refundableBase = rentalCollected - rentalRefunded;
-  if (refundableBase <= 0) return { ok: false, code: 'nothing_to_refund' };
-
-  const refundPercent = getRefundPercent({ booking, cause, now });
-  const refundAmount = Math.round((refundableBase * refundPercent) / 100);
+  const sources = ledger.sources.sort(({ payment: a }, { payment: b }) => time(b.occurredAt) - time(a.occurredAt)
+    || time(b.createdAt) - time(a.createdAt)
+    || String(b._id).localeCompare(String(a._id)));
 
   let left = refundAmount;
   const allocations = [];
   for (const { payment, refundable } of sources) {
-    const amount = Math.min(left, Math.max(refundable, 0));
+    const amount = Math.min(left, refundable);
     if (amount <= 0) continue;
     left -= amount;
     allocations.push({
@@ -69,13 +87,15 @@ export const buildRefundPreview = ({ booking, records, cause = 'customer', now =
       paidAmount: payment.amount, refundAmount: amount
     });
   }
+  // Không đưa ra con số mà các khoản thu không đủ để hoàn.
+  if (left !== 0) return { ok: false, code: 'ledger_inconsistent' };
 
   return {
     ok: true,
     preview: {
       cause, refundPercent, calculatedAt: now, pickupDate: booking.pickupDate,
       rentalCollected, rentalRefunded,
-      cancellationFee: refundableBase - refundAmount,
+      cancellationFee: rentalCollected - rentalRefunded - refundAmount,
       refundAmount, allocations
     }
   };
