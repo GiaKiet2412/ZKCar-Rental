@@ -6,6 +6,9 @@ import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
 import emailService from '../services/emailService.js';
 import { BookingUnderReviewError, sendUnderReview } from '../middleware/blockWhenUnderReview.js';
+import {
+  CancellationRuleError, getCancelBlockReason, getStatusChangeBlockReason
+} from '../services/booking/cancellationRules.js';
 
 const BUFFER_HOURS = 1;
 
@@ -520,6 +523,8 @@ export const updateBookingStatus = async (req, res) => {
         // Kiểm tra trong cùng snapshot với lần ghi: nếu callback gắn cờ needsReview cùng lúc, một bên bị write conflict,
         // chạy lại và thấy cờ này.
         if (current.needsReview) throw new BookingUnderReviewError();
+        const blocked = getStatusChangeBlockReason(current, status);
+        if (blocked) throw new CancellationRuleError(blocked);
         current.status = status;
         await current.save({ session });
         if (status === 'cancelled') await releaseCouponForBooking({ bookingId: current._id, session });
@@ -546,6 +551,7 @@ export const updateBookingStatus = async (req, res) => {
     });
   } catch (err) {
     if (err instanceof BookingUnderReviewError) return sendUnderReview(res);
+    if (err instanceof CancellationRuleError) return res.status(err.status).json({ success: false, code: err.code, message: err.message });
     console.error('Error updating booking status:', err);
     res.status(500).json({ 
       success: false,
@@ -568,14 +574,12 @@ export const cancelBooking = async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy booking' });
     }
 
-    if (booking.user && booking.user._id.toString() !== userId.toString()) {
+    // Đơn của tài khoản: chỉ chủ đơn. Đơn khách vãng lai (không gắn tài khoản): chỉ admin, biết mã đơn là chưa đủ.
+    const allowed = booking.user
+      ? booking.user._id.toString() === userId.toString()
+      : req.user.role === 'admin';
+    if (!allowed) {
       return res.status(403).json({ message: 'Không có quyền hủy booking này' });
-    }
-
-    if (booking.status !== 'pending' && booking.paymentStatus === 'paid') {
-      return res.status(400).json({ 
-        message: 'Không thể hủy booking đã thanh toán. Vui lòng liên hệ hỗ trợ.' 
-      });
     }
 
     const session = await mongoose.startSession();
@@ -584,7 +588,8 @@ export const cancelBooking = async (req, res) => {
         const current = await Booking.findById(id).session(session);
         if (!current) throw new Error('BOOKING_NOT_FOUND');
         if (current.needsReview) throw new BookingUnderReviewError();
-        if (current.status !== 'pending' && current.paymentStatus === 'paid') throw new Error('BOOKING_ALREADY_PAID');
+        const blocked = getCancelBlockReason(current);
+        if (blocked) throw new CancellationRuleError(blocked);
         current.status = 'cancelled';
         await current.save({ session });
         await releaseCouponForBooking({ bookingId: current._id, session });
@@ -615,7 +620,7 @@ export const cancelBooking = async (req, res) => {
     });
   } catch (err) {
     if (err instanceof BookingUnderReviewError) return sendUnderReview(res);
-    if (err.message === 'BOOKING_ALREADY_PAID') return res.status(400).json({ message: 'Không thể hủy booking đã thanh toán. Vui lòng liên hệ hỗ trợ.' });
+    if (err instanceof CancellationRuleError) return res.status(err.status).json({ success: false, code: err.code, message: err.message });
     console.error('Error cancelling booking:', err);
     res.status(500).json({ 
       success: false,
