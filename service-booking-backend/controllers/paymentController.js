@@ -179,23 +179,10 @@ export const getPaymentInfo = async (req, res) => {
   }
 };
 
-// Hoàn tiền (refund)
-export const refundPayment = async (req, res) => {
-  try {
-    const { bookingId } = req.params;
-    const userId = req.user._id;
-    const booking = await Booking.findById(bookingId);
-    if (!booking) return res.status(404).json({ message: 'Không tìm thấy booking' });
-    if (booking.paymentStatus !== 'paid') return res.status(400).json({ message: 'Booking chưa được thanh toán' });
-    const refundData = vnpayService.createRefundRequest(
-      booking.vnpayOrderId, booking.finalAmount, booking.vnpayTransactionNo, booking.paidAt, userId
-    );
-    booking.paymentStatus = 'refunded';
-    booking.status = 'cancelled';
-    await booking.save();
-    return res.json({ success: true, message: 'Hoàn tiền thành công', refundData });
-  } catch (error) {
-    console.error('Error refunding payment:', error);
-    return res.status(500).json({ success: false, message: 'Lỗi khi hoàn tiền' });
-  }
-};
+// Hoàn tiền: endpoint cũ chỉ đánh dấu "đã hoàn" mà không hoàn tiền thật và không ghi sổ, nên đã tắt.
+// Không đọc, không ghi dữ liệu cho tới khi có quy trình hoàn tiền (D2).
+export const refundPayment = (req, res) => res.status(410).json({
+  success: false,
+  code: 'refund_unavailable',
+  message: 'Chức năng hoàn tiền chưa được hỗ trợ. Không có khoản nào được hoàn và đơn không thay đổi.'
+});
