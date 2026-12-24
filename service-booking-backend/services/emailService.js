@@ -4,6 +4,9 @@ import dotenv from 'dotenv';
 import { sendMail, isMailerConfigured } from './mailer.js';
 dotenv.config();
 
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+
 class EmailService {
   constructor() {
     // Kiểm tra credentials (Brevo: BREVO_API_KEY + EMAIL_FROM)
@@ -381,11 +384,9 @@ class EmailService {
                 ${reason ? `
                   <div class="info-box">
                     <strong>Lý do hủy:</strong>
-                    <p style="margin: 10px 0 0 0; color: #6b7280;">${reason}</p>
+                    <p style="margin: 10px 0 0 0; color: #6b7280;">${escapeHtml(reason)}</p>
                   </div>
                 ` : ''}
-
-                <p>Nếu bạn có thanh toán trước, chúng tôi sẽ hoàn tiền trong vòng 3-5 ngày làm việc.</p>
 
                 <div style="text-align: center; margin: 30px 0;">
                   <a href="${process.env.CLIENT_URL}" class="button">
