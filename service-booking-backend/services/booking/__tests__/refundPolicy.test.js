@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildRefundPreview } from '../refundPolicy.js';
+
+const HOUR = 60 * 60 * 1000;
+const now = new Date('2026-12-01T00:00:00Z');
+const after = (ms) => new Date(now.getTime() + ms);
+const booking = (extra = {}) => ({
+  status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1, pickupDate: after(48 * HOUR), ...extra
+});
+const row = (id, amount, extra = {}) => ({
+  _id: id, component: 'rental', type: 'payment', status: 'completed', method: 'vnpay', amount, occurredAt: after(-HOUR), ...extra
+});
+const run = (args) => buildRefundPreview({ booking: booking(), records: [row('a', 500000)], now, ...args });
+const amounts = (result) => result.preview.allocations.map((item) => [item.recordId, item.refundAmount]);
+
+test('100% from 24 hours before pickup, 80% inside 24 hours', () => {
+  const at = (ms) => run({ booking: booking({ pickupDate: after(ms) }) }).preview;
+  assert.equal(at(24 * HOUR).refundAmount, 500000);
+  const late = at(24 * HOUR - 1);
+  assert.deepEqual([late.refundPercent, late.refundAmount, late.cancellationFee], [80, 400000, 100000]);
+  assert.equal(at(1).refundAmount, 400000);
+});
+
+test('owner or system fault refunds 100%, also after the pickup time', () => {
+  for (const cause of ['owner', 'system']) {
+    for (const ms of [HOUR, -HOUR]) {
+      const result = run({ cause, booking: booking({ pickupDate: after(ms) }) });
+      assert.deepEqual([result.preview.refundAmount, result.preview.cancellationFee], [500000, 0]);
+    }
+  }
+});
+
+test('several payments are refunded newest first; deposit, pending and failed rows are ignored', () => {
+  const records = [
+    row('hold', 500000, { occurredAt: after(-3 * HOUR) }),
+    row('balance', 1500000, { method: 'cash' }),
+    row('deposit', 3000000, { component: 'deposit' }),
+    row('pending', 700000, { status: 'pending' }),
+    row('failed', 700000, { status: 'failed' }),
+    row('cancelled', 700000, { status: 'cancelled' })
+  ];
+  const full = run({ records });
+  assert.equal(full.preview.rentalCollected, 2000000);
+  assert.deepEqual(amounts(full), [['balance', 1500000], ['hold', 500000]]);
+  // 80% = 1.600.000: khoản mới nhất hoàn hết trước, phí nằm ở khoản cũ nhất.
+  const late = run({ records, booking: booking({ pickupDate: after(HOUR) }) });
+  assert.deepEqual(amounts(late), [['balance', 1500000], ['hold', 100000]]);
+  assert.equal(late.preview.cancellationFee, 400000);
+});
+
+test('existing pending or completed refunds are not counted twice', () => {
+  const records = [
+    row('a', 500000, { occurredAt: after(-3 * HOUR) }),
+    row('b', 1000000),
+    row('r1', 1000000, { type: 'refund', status: 'pending', parentRecord: 'b' }),
+    row('r2', 100000, { type: 'refund', parentRecord: 'a' }),
+    row('r3', 400000, { type: 'refund', status: 'failed', parentRecord: 'a' })
+  ];
+  const result = run({ records });
+  assert.equal(result.preview.rentalRefunded, 1100000);
+  assert.deepEqual(amounts(result), [['a', 400000]]);
+  assert.equal(run({ records: [row('a', 1), row('r', 1, { type: 'refund', parentRecord: 'a' })] }).code, 'nothing_to_refund');
+});
+
+test('amounts are whole VND', () => {
+  const result = run({ records: [row('a', 500001)], booking: booking({ pickupDate: after(HOUR) }) });
+  assert.deepEqual([result.preview.refundAmount, result.preview.cancellationFee], [400001, 100000]);
+});
+
+test('bookings that cannot be previewed', () => {
+  const code = (args) => run(args).code;
+  assert.equal(code({ booking: booking({ needsReview: true }), cause: 'system' }), 'needs_review');
+  assert.equal(code({ booking: booking({ status: 'cancelled' }) }), 'booking_already_cancelled');
+  assert.equal(code({ booking: booking({ status: 'ongoing' }) }), 'booking_not_cancellable');
+  assert.equal(code({ booking: booking({ status: 'completed' }) }), 'booking_not_cancellable');
+  assert.equal(code({ hasReceivedPayment: true }), 'payment_processing');
+  assert.equal(code({ booking: booking({ paymentStatus: 'pending' }) }), 'not_paid');
+  assert.equal(code({ booking: booking({ paymentStatus: 'refunded' }) }), 'not_paid');
+  assert.equal(code({ booking: booking({ ledgerVersion: undefined }) }), 'legacy_booking');
+  assert.equal(code({ booking: booking({ pickupDate: now }) }), 'pickup_time_passed');
+  assert.equal(code({ cause: 'other' }), 'invalid_cause');
+});
