@@ -324,6 +324,9 @@ const BookingConfirmation = () => {
                         <p className="text-xs text-gray-600">
                           Tiền này để xác nhận đơn thuê và giữ xe, sẽ được trừ vào tiền thuê.
                         </p>
+                        <p className="text-xs text-gray-600 mt-2">
+                          Hoặc bạn có thể trả đủ tiền thuê {formatCurrencyVN(totalRounded)} ở bước thanh toán, khi nhận xe chỉ còn tiền thế chấp.
+                        </p>
                       </div>
                     </div>
                   </div>

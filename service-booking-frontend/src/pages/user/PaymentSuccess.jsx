@@ -93,6 +93,12 @@ const PaymentSuccess = () => {
 
   const customerInfo = getCustomerInfo();
   const needsReview = reconciliationParam || booking?.needsReview === true;
+  // Không đoán số tiền: khi đang đối soát, paidAmount trên đơn là tiền của giao dịch trước, không phải khoản
+  // vừa nhận, nên chỉ tin số trên URL.
+  const paidNow = parseInt(amount, 10) || (needsReview ? 0 : booking?.paidAmount) || 0;
+  const remainingAtPickup = !needsReview && booking?.paymentStatus === 'paid' && booking.status === 'confirmed'
+    ? booking.remainingAmount || 0
+    : 0;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 py-12 px-4">
@@ -145,8 +151,13 @@ const PaymentSuccess = () => {
               <div className="text-right">
                 <p className="text-sm text-gray-500">Số tiền đã thanh toán</p>
                 <p className={`text-2xl font-bold ${needsReview ? 'text-amber-600' : 'text-green-600'}`}>
-                  {formatCurrencyVN(parseInt(amount) || (needsReview ? booking?.paidAmount : 0) || booking?.holdFee || 0)}
+                  {paidNow > 0 ? formatCurrencyVN(paidNow) : 'Đang xác minh'}
                 </p>
+                {remainingAtPickup > 0 && (
+                  <p className="text-sm text-gray-600 mt-1">
+                    Còn phải trả khi nhận xe: {formatCurrencyVN(remainingAtPickup)}
+                  </p>
+                )}
               </div>
             </div>
           </div>

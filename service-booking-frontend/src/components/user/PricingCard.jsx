@@ -243,7 +243,7 @@ const PricingCard = ({
         <div className="mt-4">
           <p className="font-semibold">Tổng giữ chỗ: {formatCurrencyVN(holdFee)}</p>
           <p className="text-gray-600 text-xs mt-1">
-            Tiền giữ chỗ không phải phụ phí và sẽ được hoàn lại sau chuyến đi. 
+            Tiền giữ chỗ không phải phụ phí, được trừ vào tiền thuê. 
             Lưu ý: Tham khảo chính sách hoàn giữ chỗ khi huỷ chuyến.
           </p>
         </div>

@@ -331,7 +331,7 @@ const BookingDetailModal = ({
               
               <div className="border-t pt-2 mt-2">
                 <div className="flex justify-between text-lg font-bold">
-                  <span>Tổng tiền:</span>
+                  <span>Tổng tiền thuê:</span>
                   <span className="text-blue-600">{formatCurrency(booking.finalAmount)}</span>
                 </div>
               </div>
@@ -339,7 +339,9 @@ const BookingDetailModal = ({
               <div className="flex justify-between text-sm">
                 <span>Hình thức thanh toán:</span>
                 <span className="font-medium">
-                  {getPaymentTypeText(booking.paymentType)}
+                  {["paid", "refunded"].includes(booking.paymentStatus)
+                    ? getPaymentTypeText(booking.paymentType)
+                    : "Chưa thanh toán"}
                 </span>
               </div>
               
