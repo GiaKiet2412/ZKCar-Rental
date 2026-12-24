@@ -7,7 +7,7 @@ import Vehicle from '../models/Vehicle.js';
 import emailService from '../services/emailService.js';
 import { BookingUnderReviewError, sendUnderReview } from '../middleware/blockWhenUnderReview.js';
 import {
-  CancellationRuleError, getCancelBlockReason, getStatusChangeBlockReason
+  CancellationRuleError, getCancelBlockReason, getStatusChangeBlockReason, getReceivedPaymentBlockReason
 } from '../services/booking/cancellationRules.js';
 
 const BUFFER_HOURS = 1;
@@ -523,7 +523,9 @@ export const updateBookingStatus = async (req, res) => {
         // Kiểm tra trong cùng snapshot với lần ghi: nếu callback gắn cờ needsReview cùng lúc, một bên bị write conflict,
         // chạy lại và thấy cờ này.
         if (current.needsReview) throw new BookingUnderReviewError();
-        const blocked = getStatusChangeBlockReason(current, status);
+        const cancelling = status === 'cancelled' && current.status !== 'cancelled';
+        const blocked = getStatusChangeBlockReason(current, status)
+          || (cancelling ? await getReceivedPaymentBlockReason(current._id, session) : null);
         if (blocked) throw new CancellationRuleError(blocked);
         current.status = status;
         await current.save({ session });
@@ -588,7 +590,7 @@ export const cancelBooking = async (req, res) => {
         const current = await Booking.findById(id).session(session);
         if (!current) throw new Error('BOOKING_NOT_FOUND');
         if (current.needsReview) throw new BookingUnderReviewError();
-        const blocked = getCancelBlockReason(current);
+        const blocked = getCancelBlockReason(current) || await getReceivedPaymentBlockReason(current._id, session);
         if (blocked) throw new CancellationRuleError(blocked);
         current.status = 'cancelled';
         await current.save({ session });
