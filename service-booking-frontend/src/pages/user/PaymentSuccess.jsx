@@ -93,8 +93,9 @@ const PaymentSuccess = () => {
 
   const customerInfo = getCustomerInfo();
   const needsReview = reconciliationParam || booking?.needsReview === true;
-  // Không đoán số tiền: không có trên URL hay trên đơn thì báo đang xác minh.
-  const paidNow = parseInt(amount, 10) || booking?.paidAmount || 0;
+  // Không đoán số tiền: khi đang đối soát, paidAmount trên đơn là tiền của giao dịch trước, không phải khoản
+  // vừa nhận, nên chỉ tin số trên URL.
+  const paidNow = parseInt(amount, 10) || (needsReview ? 0 : booking?.paidAmount) || 0;
   const remainingAtPickup = !needsReview && booking?.paymentStatus === 'paid' && booking.status === 'confirmed'
     ? booking.remainingAmount || 0
     : 0;

@@ -91,8 +91,20 @@ test('BookingDetail does not claim a payment choice for an unpaid booking', asyn
 });
 
 test('PaymentSuccess does not guess the amount of a reconciliation payment', async () => {
-  mockBooking(booking({ needsReview: true }));
+  mockBooking(booking({ needsReview: true, paidAmount: 500000 }));
   jest.spyOn(console, 'log').mockImplementation(() => {});
   renderAt('/payment/success?bookingId=b1&reconciliation=required', '/payment/success', <PaymentSuccess />);
   expect(await screen.findByText('Đang xác minh')).toBeInTheDocument();
+});
+
+test.each([
+  ['the URL flag', '&reconciliation=required', {}],
+  ['the booking flag', '', { needsReview: true }]
+])('PaymentSuccess ignores an earlier paidAmount when reconciliation comes from %s', async (_name, query, flags) => {
+  mockBooking(paid({ paidAmount: 500000, paymentType: 'hold', ...flags }));
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  renderAt(`/payment/success?bookingId=b1${query}`, '/payment/success', <PaymentSuccess />);
+  await screen.findByText('Thông tin khách hàng');
+  expect(screen.getByText('Đang xác minh')).toBeInTheDocument();
+  expect(text()).not.toMatch(money(500000));
 });
