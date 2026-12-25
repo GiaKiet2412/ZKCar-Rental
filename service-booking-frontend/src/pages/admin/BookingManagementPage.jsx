@@ -121,7 +121,11 @@ const BookingManagementPage = () => {
   const handleUpdateStatus = async (bookingId, newStatus) => {
     const statusConfig = {
       confirmed: { title: "Xác nhận đơn đặt xe", type: "success" },
-      ongoing: { title: "Bắt đầu chuyến đi", type: "default" },
+      ongoing: {
+        title: "Xác nhận bàn giao xe",
+        type: "default",
+        message: "Chỉ xác nhận khi xe đã thực sự được giao cho khách (kể cả giao trước giờ hẹn).",
+      },
       cancelled: { title: "Hủy đơn đặt xe", type: "delete" }
     };
 
@@ -129,12 +133,13 @@ const BookingManagementPage = () => {
 
     setConfirmDialog({
       title: config.title,
-      message: `Bạn có chắc muốn chuyển trạng thái thành "${getStatusText(newStatus)}"?`,
+      message: config.message || `Bạn có chắc muốn chuyển trạng thái thành "${getStatusText(newStatus)}"?`,
       type: config.type,
       onConfirm: async () => {
         try {
           const response = await API.patch(`api/bookings/${bookingId}/status`, {
             status: newStatus,
+            ...(newStatus === "ongoing" && { confirmHandover: true }),
           });
 
           if (response.data.success) {
@@ -164,12 +169,12 @@ const BookingManagementPage = () => {
 
   const handleCompleteBooking = async (bookingId) => {
     setConfirmDialog({
-      title: "Hoàn thành chuyến đi",
-      message: "Xác nhận hoàn thành chuyến đi này?",
+      title: "Xác nhận nhận lại xe",
+      message: "Chỉ xác nhận khi xe đã thực sự được trả lại.",
       type: "success",
       onConfirm: async () => {
         try {
-          const response = await API.patch(`api/bookings/${bookingId}/complete`);
+          const response = await API.patch(`api/bookings/${bookingId}/complete`, { confirmReturn: true });
           if (response.data.success) {
             setToast({
               message: "Đã hoàn thành chuyến đi",
