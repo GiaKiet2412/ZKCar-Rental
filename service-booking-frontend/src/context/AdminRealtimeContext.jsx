@@ -95,53 +95,6 @@ export const AdminRealtimeProvider = ({ children }) => {
     }
   }, []);
 
-  // Auto-update booking status based on time
-  const checkAndUpdateBookingStatuses = useCallback(async () => {
-    const now = new Date();
-    const updatedBookings = [];
-
-    for (const booking of bookings) {
-      const pickupDate = new Date(booking.pickupDate);
-      const returnDate = new Date(booking.returnDate);
-      
-      // Auto update to ongoing if current time is within rental period
-      if (
-        booking.status === 'confirmed' && 
-        booking.paymentStatus === 'paid' &&
-        now >= pickupDate && 
-        now <= returnDate
-      ) {
-        try {
-          await API.patch(`api/bookings/${booking._id}/status`, {
-            status: 'ongoing'
-          });
-          updatedBookings.push(booking._id);
-        } catch (error) {
-          console.error(`Error updating booking ${booking._id}:`, error);
-        }
-      }
-
-      // Auto update to completed if past return date
-      if (
-        booking.status === 'ongoing' &&
-        now > returnDate
-      ) {
-        try {
-          await API.patch(`api/bookings/${booking._id}/complete`);
-          updatedBookings.push(booking._id);
-        } catch (error) {
-          console.error(`Error completing booking ${booking._id}:`, error);
-        }
-      }
-    }
-
-    // Refresh bookings if any were updated
-    if (updatedBookings.length > 0) {
-      return true;
-    }
-    return false;
-  }, [bookings]);
-
   // Polling effect
   useEffect(() => {
     if (!isPolling) return;
@@ -155,24 +108,16 @@ export const AdminRealtimeProvider = ({ children }) => {
 
       console.log('Polling: Checking for updates...');
       
-      // Check and update booking statuses
-      const hasStatusUpdates = await checkAndUpdateBookingStatuses();
-      
-      // ALWAYS refresh data every 30 seconds (không chỉ khi có updates)
-      // Để detect booking mới được tạo từ tab/user khác
+      // Chỉ tải lại dữ liệu. Trạng thái đơn chỉ đổi khi Admin xác nhận bàn giao / nhận lại xe.
       await fetchBookings();
       await fetchVehicles();
-      
-      // Chỉ refresh statistics khi có updates để tiết kiệm bandwidth
-      if (hasStatusUpdates) {
-        await fetchStatistics();
-      }
+      await fetchStatistics();
       
       console.log('Polling: Data refreshed');
     }, 30000); // 30 seconds
 
     return () => clearInterval(pollInterval);
-  }, [isPolling, isTabVisible, checkAndUpdateBookingStatuses, fetchBookings, fetchVehicles, fetchStatistics]);
+  }, [isPolling, isTabVisible, fetchBookings, fetchVehicles, fetchStatistics]);
 
   // Start/Stop polling
   const startPolling = useCallback(() => {
@@ -214,7 +159,6 @@ export const AdminRealtimeProvider = ({ children }) => {
     refreshAll,
     startPolling,
     stopPolling,
-    checkAndUpdateBookingStatuses,
 
     // Setters (for manual updates)
     setBookings,
