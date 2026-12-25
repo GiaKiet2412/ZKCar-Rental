@@ -90,11 +90,11 @@ const BookingDetailModal = ({
   };
 
   const canUpdateToOngoing = () => {
-    return booking.status === "confirmed" && !booking.needsReview && !mustCollectFirst;
+    return booking.status === "confirmed" && booking.paymentStatus === "paid" && !booking.needsReview && !mustCollectFirst;
   };
 
   const canComplete = () => {
-    return ["confirmed", "ongoing"].includes(booking.status) && !booking.needsReview && !mustCollectFirst;
+    return booking.status === "ongoing" && !booking.needsReview;
   };
 
   return (
@@ -162,7 +162,7 @@ const BookingDetailModal = ({
                   onClick={() => onUpdateStatus(booking._id, "ongoing")}
                   className="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 flex items-center gap-2"
                 >
-                  <FaCheck /> Bắt đầu chuyến
+                  <FaCheck /> Xác nhận bàn giao xe
                 </button>
               )}
               
@@ -171,7 +171,7 @@ const BookingDetailModal = ({
                   onClick={() => onComplete(booking._id)}
                   className="px-4 py-2 bg-purple-500 text-white rounded-md hover:bg-purple-600 flex items-center gap-2"
                 >
-                  <FaCheck /> Hoàn thành
+                  <FaCheck /> Xác nhận nhận lại xe
                 </button>
               )}
               
