@@ -13,6 +13,7 @@ const ERRORS = {
   not_paid: [409, 'Đơn này chưa thanh toán nên không có khoản hoàn.'],
   legacy_booking: [409, 'Đơn này được tạo trước khi có sổ thu chi, cần nhân viên tính tay.'],
   pickup_time_passed: [409, 'Đã quá giờ nhận xe. Vui lòng liên hệ hỗ trợ.'],
+  policy_not_configured: [409, 'Chưa cấu hình chính sách hoàn tiền. Vui lòng liên hệ hỗ trợ.'],
   policy_invalid: [409, 'Chính sách hoàn tiền đang cấu hình không hợp lệ, cần nhân viên kiểm tra.'],
   ledger_inconsistent: [409, 'Số liệu thu chi của đơn không khớp, cần nhân viên kiểm tra.'],
   nothing_to_refund: [409, 'Đơn này không còn khoản tiền thuê nào để hoàn.']

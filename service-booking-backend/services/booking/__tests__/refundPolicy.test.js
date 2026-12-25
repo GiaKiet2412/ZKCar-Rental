@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { buildRefundPreview } from '../refundPolicy.js';
 
 const HOUR = 60 * 60 * 1000;
+// Tỷ lệ chỉ dùng cho test; hệ thống không có tỷ lệ mặc định.
+const TIERS = [{ minHoursBefore: 24, refundPercent: 100 }, { minHoursBefore: 0, refundPercent: 80 }];
 const now = new Date('2026-12-01T00:00:00Z');
 const after = (ms) => new Date(now.getTime() + ms);
 const booking = (extra = {}) => ({
@@ -11,7 +13,7 @@ const booking = (extra = {}) => ({
 const row = (id, amount, extra = {}) => ({
   _id: id, component: 'rental', type: 'payment', status: 'completed', method: 'vnpay', amount, occurredAt: after(-HOUR), ...extra
 });
-const run = (args) => buildRefundPreview({ booking: booking(), records: [row('a', 500000)], now, ...args });
+const run = (args) => buildRefundPreview({ booking: booking(), records: [row('a', 500000)], now, tiers: TIERS, ...args });
 const amounts = (result) => result.preview.allocations.map((item) => [item.recordId, item.refundAmount]);
 
 test('100% from 24 hours before pickup, 80% inside 24 hours', () => {
@@ -106,4 +108,12 @@ test('bookings that cannot be previewed', () => {
   assert.equal(code({ booking: booking({ ledgerVersion: undefined }) }), 'legacy_booking');
   assert.equal(code({ booking: booking({ pickupDate: now }) }), 'pickup_time_passed');
   assert.equal(code({ cause: 'other' }), 'invalid_cause');
+});
+
+test('without a configured policy only lessor or system fault can be previewed', () => {
+  assert.equal(run({ tiers: [] }).code, 'policy_not_configured');
+  assert.equal(buildRefundPreview({ booking: booking(), records: [row('a', 500000)], now }).code, 'policy_not_configured');
+  for (const cause of ['owner', 'system']) {
+    assert.equal(run({ cause, tiers: [] }).preview.refundAmount, 500000);
+  }
 });

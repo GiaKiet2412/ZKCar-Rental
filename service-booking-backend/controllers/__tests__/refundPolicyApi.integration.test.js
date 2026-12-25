@@ -73,13 +73,17 @@ test('refund policy API and its effect on the preview (MongoDB Replica Set)', { 
   const far = await makePaidBooking(100);
   const near = await makePaidBooking(10);
 
-  await t.test('without stored data the default applies', async () => {
+  await t.test('without a stored policy no customer refund is computed', async () => {
     const res = await getPolicy(admin.auth);
     assert.equal(res.status, 200);
-    assert.equal(res.body.policy.source, 'default');
-    assert.deepEqual(res.body.policy.tiers, [tier(24, 100), tier(0, 80)]);
-    assert.equal((await preview(far)).body.preview.refundPercent, 100);
-    assert.equal((await preview(near)).body.preview.refundPercent, 80);
+    assert.deepEqual([res.body.policy.source, res.body.policy.tiers], ['unconfigured', []]);
+    for (const booking of [far, near]) {
+      const refused = await preview(booking);
+      assert.equal(refused.status, 409);
+      assert.equal(refused.body.code, 'policy_not_configured');
+      assert.equal(refused.body.preview, undefined);
+      assert.equal((await preview(booking, admin.auth, '?cause=system')).body.preview.refundPercent, 100);
+    }
     assert.equal(await RefundPolicy.countDocuments(), 0);
   });
 
@@ -119,6 +123,7 @@ test('refund policy API and its effect on the preview (MongoDB Replica Set)', { 
 
   await t.test('no cause can be previewed once the pickup time has come', async () => {
     await RefundPolicy.deleteMany({});
+    await RefundPolicy.create({ tiers: [tier(0, 80)] });
     const past = await makePaidBooking(-1);
     for (const cause of ['customer', 'owner', 'system']) {
       const res = await preview(past, admin.auth, `?cause=${cause}`);

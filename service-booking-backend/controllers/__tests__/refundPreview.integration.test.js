@@ -8,6 +8,7 @@ import BookingAccess from '../../models/BookingAccess.js';
 import BookingPaymentRecord from '../../models/BookingPaymentRecord.js';
 import CouponReservation from '../../models/CouponReservation.js';
 import ProviderPaymentEvent from '../../models/ProviderPaymentEvent.js';
+import RefundPolicy from '../../models/RefundPolicy.js';
 import { processVnpayCallback, registerVnpayOrder } from '../../services/vnpayCallbackService.js';
 import { collectBalanceAtPickup } from '../../services/payment/pickupCollection.js';
 import { ACCESS_TOKEN_HEADER, generateAccessToken, hashAccessToken } from '../../services/booking/bookingAccess.js';
@@ -22,28 +23,26 @@ const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
 const HOUR = 60 * 60 * 1000;
 
 test('refund preview API (MongoDB Replica Set)', { skip: !uri }, async (t) => {
-  const databaseName = new URL(uri).pathname.replace(/^\/+/, '');
-  if (!/test/i.test(databaseName)) throw new Error('Replica Set test URI must target a dedicated test database.');
-  await mongoose.connect(uri);
+  const url = new URL(uri);
+  if (!/test/i.test(url.pathname)) throw new Error('Replica Set test URI must target a dedicated test database.');
+  // Chính sách là tài liệu dùng chung, nên test này dùng database riêng.
+  url.pathname = `${url.pathname}_refund_preview`;
+  await mongoose.connect(url.toString());
+  await mongoose.connection.dropDatabase();
   await Promise.all([
     Booking.init(), BookingPaymentRecord.init(), CouponReservation.init(), ProviderPaymentEvent.init()
   ]);
+  await RefundPolicy.create({ tiers: [{ minHoursBefore: 24, refundPercent: 100 }, { minHoursBefore: 0, refundPercent: 80 }] });
   const User = mongoose.model('User');
   const app = express();
   app.use(express.json());
   app.use('/api/bookings', bookingRoutes);
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  const bookings = [];
-  const users = [];
   t.after(async () => {
     try {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
-      for (const Model of [BookingPaymentRecord, ProviderPaymentEvent, BookingAccess]) {
-        await Model.deleteMany({ booking: { $in: bookings } });
-      }
-      await Booking.deleteMany({ _id: { $in: bookings } });
-      await User.collection.deleteMany({ _id: { $in: users } });
+      await mongoose.connection.dropDatabase();
     } finally {
       await mongoose.disconnect();
     }
@@ -51,7 +50,6 @@ test('refund preview API (MongoDB Replica Set)', { skip: !uri }, async (t) => {
 
   const makeUser = async (role = 'user') => {
     const _id = new mongoose.Types.ObjectId();
-    users.push(_id);
     await User.collection.insertOne({ _id, name: 'Preview Test', email: `${_id}@preview.test`, role });
     return { _id, auth: { Authorization: `Bearer ${jwt.sign({ id: String(_id) }, process.env.JWT_SECRET)}` } };
   };
@@ -70,7 +68,6 @@ test('refund preview API (MongoDB Replica Set)', { skip: !uri }, async (t) => {
       vehicle: new mongoose.Types.ObjectId(), pickupDate: new Date(start), returnDate: new Date(start + 24 * HOUR),
       originalAmount: 2000000, finalAmount: 2000000, holdFee: 500000, depositAmount: 3000000, user: owner._id, ...extra
     });
-    bookings.push(booking._id);
     return booking;
   };
   const payOnline = async (booking, allocation, suffix = 'A', purpose) => {

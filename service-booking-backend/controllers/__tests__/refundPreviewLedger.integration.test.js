@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import Booking from '../../models/Booking.js';
 import BookingPaymentRecord from '../../models/BookingPaymentRecord.js';
 import ProviderPaymentEvent from '../../models/ProviderPaymentEvent.js';
+import RefundPolicy from '../../models/RefundPolicy.js';
 import { getRefundPreview } from '../refundPreviewController.js';
 
 // Requires a MongoDB Replica Set: MONGODB_REPLICA_SET_TEST_URI.
@@ -11,15 +12,17 @@ const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
 const HOUR = 60 * 60 * 1000;
 
 test('refund preview over ledgers with earlier refunds (MongoDB Replica Set)', { skip: !uri }, async (t) => {
-  const databaseName = new URL(uri).pathname.replace(/^\/+/, '');
-  if (!/test/i.test(databaseName)) throw new Error('Replica Set test URI must target a dedicated test database.');
-  await mongoose.connect(uri);
+  const url = new URL(uri);
+  if (!/test/i.test(url.pathname)) throw new Error('Replica Set test URI must target a dedicated test database.');
+  // Chính sách là tài liệu dùng chung, nên test này dùng database riêng.
+  url.pathname = `${url.pathname}_refund_ledger`;
+  await mongoose.connect(url.toString());
+  await mongoose.connection.dropDatabase();
   await Promise.all([Booking.init(), BookingPaymentRecord.init(), ProviderPaymentEvent.init()]);
-  const created = [];
+  await RefundPolicy.create({ tiers: [{ minHoursBefore: 24, refundPercent: 100 }, { minHoursBefore: 0, refundPercent: 80 }] });
   t.after(async () => {
     try {
-      await BookingPaymentRecord.deleteMany({ booking: { $in: created } });
-      await Booking.deleteMany({ _id: { $in: created } });
+      await mongoose.connection.dropDatabase();
     } finally {
       await mongoose.disconnect();
     }
@@ -31,7 +34,6 @@ test('refund preview over ledgers with earlier refunds (MongoDB Replica Set)', {
       pickupDate: new Date(Date.now() + 2 * HOUR), returnDate: new Date(Date.now() + 26 * HOUR),
       originalAmount: 1000000, finalAmount: 1000000, status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1
     });
-    created.push(booking._id);
     const base = { booking: booking._id, component: 'rental', method: 'cash' };
     const payment = await BookingPaymentRecord.create({ ...base, type: 'payment', amount: 1000000 });
     for (const [amount, status] of refunds) {

@@ -1,10 +1,6 @@
 // Các mốc hoàn tiền cho khách tự hủy. Mỗi mốc áp dụng khi thời gian còn lại trước giờ nhận xe
 // >= minHoursBefore và chưa tới mốc cao hơn. Vì mỗi mốc chỉ khai cận dưới và bắt buộc có mốc 0,
 // các khoảng luôn phủ kín, không hở và không chồng nhau.
-export const DEFAULT_REFUND_TIERS = Object.freeze([
-  Object.freeze({ minHoursBefore: 24, refundPercent: 100 }),
-  Object.freeze({ minHoursBefore: 0, refundPercent: 80 })
-]);
 export const MAX_REFUND_TIERS = 20;
 
 const HOUR = 60 * 60 * 1000;

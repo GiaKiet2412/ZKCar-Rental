@@ -1,13 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_REFUND_TIERS, MAX_REFUND_TIERS, validateRefundTiers } from '../refundTiers.js';
+import { MAX_REFUND_TIERS, validateRefundTiers } from '../refundTiers.js';
 
 const tier = (minHoursBefore, refundPercent) => ({ minHoursBefore, refundPercent });
-
-test('the default is 100% from 24 hours and 80% below, and is itself valid', () => {
-  const result = validateRefundTiers(DEFAULT_REFUND_TIERS);
-  assert.deepEqual(result.tiers, [tier(24, 100), tier(0, 80)]);
-});
 
 test('valid tiers are sorted and stripped of unknown fields', () => {
   const result = validateRefundTiers([{ ...tier(0, 0), extra: 1 }, tier(48, 100), tier(5, 50)]);

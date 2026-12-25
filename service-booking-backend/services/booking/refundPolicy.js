@@ -1,5 +1,5 @@
 import { isLedgerComplete } from '../payment/bookingLedger.js';
-import { DEFAULT_REFUND_TIERS, findRefundTier } from './refundTiers.js';
+import { findRefundTier } from './refundTiers.js';
 
 // Chính sách hoàn tiền thuê khi hủy đơn đã thanh toán. Hàm thuần: không đọc, không ghi dữ liệu.
 // Chỉ tính trên tiền thuê thực thu trong sổ; tiền thế chấp không thuộc chính sách này (D4).
@@ -49,13 +49,19 @@ const readRentalLedger = (records) => {
   return { sources: [...sources.values()], collected: sum(payments), refunded };
 };
 
-// tiers: chính sách khách tự hủy (đã validate). Lỗi bên cho thuê/hệ thống luôn hoàn 100%.
+// Tổng số tiền thuê chính sách cho hoàn, chưa trừ các khoản đã hoàn. Cách tính phí hủy chỉ nằm ở đây:
+// nếu nghiệp vụ đổi sang tính theo giá trị hợp đồng thì sửa hàm này (booking đã được truyền sẵn).
+// Hiện tại: tỷ lệ trên tiền thuê đã thu.
+const getPolicyRefundTotal = ({ rentalCollected, refundPercent }) => Math.round((rentalCollected * refundPercent) / 100);
+
+// tiers: chính sách khách tự hủy (đã validate), rỗng nếu chưa cấu hình. Lỗi bên cho thuê/hệ thống luôn hoàn 100%.
 export const buildRefundPreview = ({
-  booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false, tiers = DEFAULT_REFUND_TIERS
+  booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false, tiers = []
 }) => {
   if (!REFUND_CAUSES.includes(cause)) return { ok: false, code: 'invalid_cause' };
   const blocked = getBlockReason({ booking, now, hasReceivedPayment });
   if (blocked) return { ok: false, code: blocked };
+  if (cause === 'customer' && tiers.length === 0) return { ok: false, code: 'policy_not_configured' };
 
   const ledger = readRentalLedger(records);
   if (!ledger) return { ok: false, code: 'ledger_inconsistent' };
@@ -63,10 +69,11 @@ export const buildRefundPreview = ({
   if (rentalCollected - rentalRefunded <= 0) return { ok: false, code: 'nothing_to_refund' };
 
   // Phí hủy là phần tiền đã thu không được hoàn, nên khách không bao giờ phải trả thêm.
-  // Tỷ lệ áp trên tổng tiền thuê đã thu; phần đã/đang hoàn được trừ vào mức đó.
+  // Phần đã/đang hoàn được trừ vào mức chính sách cho hoàn.
   const tier = cause === 'customer' ? findRefundTier(tiers, time(booking.pickupDate) - now.getTime()) : null;
   const refundPercent = tier ? tier.refundPercent : 100;
-  const refundAmount = Math.max(Math.round((rentalCollected * refundPercent) / 100) - rentalRefunded, 0);
+  const policyTotal = getPolicyRefundTotal({ booking, rentalCollected, refundPercent });
+  const refundAmount = Math.max(policyTotal - rentalRefunded, 0);
 
   // Khoản thu mới nhất đứng trước.
   const sources = ledger.sources.sort(({ payment: a }, { payment: b }) => time(b.occurredAt) - time(a.occurredAt)
