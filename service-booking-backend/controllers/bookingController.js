@@ -7,7 +7,7 @@ import Vehicle from '../models/Vehicle.js';
 import emailService from '../services/emailService.js';
 import { BookingUnderReviewError, sendUnderReview } from '../middleware/blockWhenUnderReview.js';
 import {
-  CancellationRuleError, getCancelBlockReason, getStatusChangeBlockReason, getReceivedPaymentBlockReason
+  CancellationRuleError, getCancelBlockReason, getReceivedPaymentBlockReason
 } from '../services/booking/cancellationRules.js';
 
 const BUFFER_HOURS = 1;
@@ -505,62 +505,8 @@ export const getBookingStatistics = async (req, res) => {
   }
 };
 
-export const updateBookingStatus = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { status } = req.body;
-
-    const validStatuses = ['pending', 'confirmed', 'ongoing', 'completed', 'cancelled'];
-    if (!validStatuses.includes(status)) {
-      return res.status(400).json({ message: 'Trạng thái không hợp lệ' });
-    }
-
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        const current = await Booking.findById(id).session(session);
-        if (!current) return;
-        // Kiểm tra trong cùng snapshot với lần ghi: nếu callback gắn cờ needsReview cùng lúc, một bên bị write conflict,
-        // chạy lại và thấy cờ này.
-        if (current.needsReview) throw new BookingUnderReviewError();
-        const cancelling = status === 'cancelled' && current.status !== 'cancelled';
-        const blocked = getStatusChangeBlockReason(current, status)
-          || (cancelling ? await getReceivedPaymentBlockReason(current._id, session) : null);
-        if (blocked) throw new CancellationRuleError(blocked);
-        current.status = status;
-        await current.save({ session });
-        if (status === 'cancelled') await releaseCouponForBooking({ bookingId: current._id, session });
-      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary' });
-    } finally {
-      await session.endSession();
-    }
-
-    const booking = await Booking.findById(id).populate('vehicle').populate('user');
-    if (!booking) {
-      return res.status(404).json({ message: 'Không tìm thấy booking' });
-    }
-
-    if (status === 'completed' && booking.user) {
-      await User.findByIdAndUpdate(booking.user._id, {
-        $inc: { completedBookings: 1 }
-      });
-    }
-
-    res.json({
-      success: true,
-      message: 'Cập nhật trạng thái thành công',
-      booking
-    });
-  } catch (err) {
-    if (err instanceof BookingUnderReviewError) return sendUnderReview(res);
-    if (err instanceof CancellationRuleError) return res.status(err.status).json({ success: false, code: err.code, message: err.message });
-    console.error('Error updating booking status:', err);
-    res.status(500).json({ 
-      success: false,
-      message: 'Lỗi khi cập nhật trạng thái' 
-    });
-  }
-};
+// Đổi trạng thái, giao và nhận xe nằm ở bookingLifecycleController.
+export { updateBookingStatus, completeBooking } from './bookingLifecycleController.js';
 
 export const cancelBooking = async (req, res) => {
   try {
@@ -627,49 +573,6 @@ export const cancelBooking = async (req, res) => {
     res.status(500).json({ 
       success: false,
       message: 'Lỗi khi hủy booking' 
-    });
-  }
-};
-
-export const completeBooking = async (req, res) => {
-  try {
-    const { id } = req.params;
-    
-    // Một lệnh cập nhật có điều kiện: đơn đang needsReview hoặc sai trạng thái thì không bị ghi, kể cả khi
-    // cờ needsReview được gắn đúng lúc này.
-    const booking = await Booking.findOneAndUpdate(
-      { _id: id, needsReview: { $ne: true }, status: { $in: ['confirmed', 'ongoing'] } },
-      { $set: { status: 'completed' } },
-      { new: true }
-    );
-
-    if (!booking) {
-      const existing = await Booking.findById(id).select('needsReview').lean();
-      if (!existing) {
-        return res.status(404).json({ message: 'Không tìm thấy booking' });
-      }
-      if (existing.needsReview) return sendUnderReview(res);
-      return res.status(400).json({ 
-        message: 'Chỉ có thể hoàn thành booking đã xác nhận hoặc đang diễn ra' 
-      });
-    }
-
-    if (booking.user) {
-      await User.findByIdAndUpdate(booking.user, {
-        $inc: { completedBookings: 1 }
-      });
-    }
-
-    res.json({ 
-      success: true,
-      message: 'Hoàn thành chuyến đi', 
-      booking 
-    });
-  } catch (err) {
-    console.error('Error completing booking:', err);
-    res.status(500).json({ 
-      success: false,
-      message: 'Lỗi khi hoàn thành booking' 
     });
   }
 };

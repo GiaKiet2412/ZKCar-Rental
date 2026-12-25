@@ -86,6 +86,27 @@ const bookingSchema = new mongoose.Schema({
   // thì không có trường này và không bao giờ bị tạo lịch sử thu tiền.
   ledgerVersion: { type: Number },
 
+  // Admin xác nhận bàn giao / nhận lại xe.
+  handedOverAt: { type: Date },
+  handedOverBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  returnedAt: { type: Date },
+  returnedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  // Lịch sử sửa trạng thái ghi nhầm (chỉ thêm, không sửa).
+  statusCorrections: [{
+    _id: false,
+    from: String,
+    to: String,
+    reason: String,
+    by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    at: Date,
+    previous: {
+      handedOverAt: Date,
+      handedOverBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      returnedAt: Date,
+      returnedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+    }
+  }],
+
   // Đơn cần admin xem xét (ví dụ: khách đã thanh toán nhưng xe đã có người đặt trùng giờ)
   needsReview: { type: Boolean, default: false },
   reviewReason: { type: String },
