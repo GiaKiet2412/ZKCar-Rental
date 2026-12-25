@@ -1,22 +1,14 @@
 import { isLedgerComplete } from '../payment/bookingLedger.js';
+import { DEFAULT_REFUND_TIERS, findRefundTier } from './refundTiers.js';
 
 // Chính sách hoàn tiền thuê khi hủy đơn đã thanh toán. Hàm thuần: không đọc, không ghi dữ liệu.
 // Chỉ tính trên tiền thuê thực thu trong sổ; tiền thế chấp không thuộc chính sách này (D4).
 export const REFUND_CAUSES = ['customer', 'owner', 'system'];
-export const FULL_REFUND_HOURS = 24;
-export const LATE_REFUND_PERCENT = 80;
 
-const HOUR = 60 * 60 * 1000;
 const sum = (rows) => rows.reduce((total, row) => total + row.amount, 0);
 const time = (value) => new Date(value || 0).getTime();
 
-// Phí hủy là phần tiền đã thu không được hoàn, nên khách không bao giờ phải trả thêm.
-const getRefundPercent = ({ booking, cause, now }) => {
-  if (cause !== 'customer') return 100;
-  return time(booking.pickupDate) - now.getTime() >= FULL_REFUND_HOURS * HOUR ? 100 : LATE_REFUND_PERCENT;
-};
-
-const getBlockReason = ({ booking, cause, now, hasReceivedPayment }) => {
+const getBlockReason = ({ booking, now, hasReceivedPayment }) => {
   if (booking.needsReview) return 'needs_review';
   if (booking.status === 'cancelled') return 'booking_already_cancelled';
   if (!['pending', 'confirmed'].includes(booking.status)) return 'booking_not_cancellable';
@@ -24,8 +16,8 @@ const getBlockReason = ({ booking, cause, now, hasReceivedPayment }) => {
   if (booking.paymentStatus !== 'paid') return 'not_paid';
   // Đơn thanh toán trước khi có sổ: không biết chính xác đã thu bao nhiêu.
   if (!isLedgerComplete(booking)) return 'legacy_booking';
-  // Chính sách chưa quy định việc khách hủy sau giờ nhận xe.
-  if (cause === 'customer' && now.getTime() >= time(booking.pickupDate)) return 'pickup_time_passed';
+  // Từ giờ nhận xe trở đi không xem trước cho bất kỳ lý do hủy nào.
+  if (now.getTime() >= time(booking.pickupDate)) return 'pickup_time_passed';
   return null;
 };
 
@@ -57,9 +49,12 @@ const readRentalLedger = (records) => {
   return { sources: [...sources.values()], collected: sum(payments), refunded };
 };
 
-export const buildRefundPreview = ({ booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false }) => {
+// tiers: chính sách khách tự hủy (đã validate). Lỗi bên cho thuê/hệ thống luôn hoàn 100%.
+export const buildRefundPreview = ({
+  booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false, tiers = DEFAULT_REFUND_TIERS
+}) => {
   if (!REFUND_CAUSES.includes(cause)) return { ok: false, code: 'invalid_cause' };
-  const blocked = getBlockReason({ booking, cause, now, hasReceivedPayment });
+  const blocked = getBlockReason({ booking, now, hasReceivedPayment });
   if (blocked) return { ok: false, code: blocked };
 
   const ledger = readRentalLedger(records);
@@ -67,8 +62,10 @@ export const buildRefundPreview = ({ booking, records, cause = 'customer', now =
   const { collected: rentalCollected, refunded: rentalRefunded } = ledger;
   if (rentalCollected - rentalRefunded <= 0) return { ok: false, code: 'nothing_to_refund' };
 
+  // Phí hủy là phần tiền đã thu không được hoàn, nên khách không bao giờ phải trả thêm.
   // Tỷ lệ áp trên tổng tiền thuê đã thu; phần đã/đang hoàn được trừ vào mức đó.
-  const refundPercent = getRefundPercent({ booking, cause, now });
+  const tier = cause === 'customer' ? findRefundTier(tiers, time(booking.pickupDate) - now.getTime()) : null;
+  const refundPercent = tier ? tier.refundPercent : 100;
   const refundAmount = Math.max(Math.round((rentalCollected * refundPercent) / 100) - rentalRefunded, 0);
 
   // Khoản thu mới nhất đứng trước.
@@ -93,7 +90,7 @@ export const buildRefundPreview = ({ booking, records, cause = 'customer', now =
   return {
     ok: true,
     preview: {
-      cause, refundPercent, calculatedAt: now, pickupDate: booking.pickupDate,
+      cause, refundPercent, minHoursBefore: tier?.minHoursBefore ?? null, calculatedAt: now, pickupDate: booking.pickupDate,
       rentalCollected, rentalRefunded,
       cancellationFee: rentalCollected - rentalRefunded - refundAmount,
       refundAmount, allocations

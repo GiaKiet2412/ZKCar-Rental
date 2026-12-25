@@ -22,13 +22,39 @@ test('100% from 24 hours before pickup, 80% inside 24 hours', () => {
   assert.equal(at(1).refundAmount, 400000);
 });
 
-test('owner or system fault refunds 100%, also after the pickup time', () => {
+test('owner or system fault refunds 100% before pickup, whatever the customer tiers say', () => {
   for (const cause of ['owner', 'system']) {
-    for (const ms of [HOUR, -HOUR]) {
-      const result = run({ cause, booking: booking({ pickupDate: after(ms) }) });
-      assert.deepEqual([result.preview.refundAmount, result.preview.cancellationFee], [500000, 0]);
+    const result = run({ cause, booking: booking({ pickupDate: after(1) }), tiers: [{ minHoursBefore: 0, refundPercent: 0 }] });
+    assert.deepEqual([result.preview.refundAmount, result.preview.cancellationFee], [500000, 0]);
+  }
+});
+
+test('every cause is rejected at and after the pickup time', () => {
+  for (const cause of ['customer', 'owner', 'system']) {
+    assert.equal(run({ cause, booking: booking({ pickupDate: after(1) }) }).ok, true, cause);
+    for (const ms of [0, -1, -48 * HOUR]) {
+      assert.equal(run({ cause, booking: booking({ pickupDate: after(ms) }) }).code, 'pickup_time_passed', `${cause} ${ms}`);
+    }
+    for (const status of ['ongoing', 'completed']) {
+      assert.equal(run({ cause, booking: booking({ status }) }).code, 'booking_not_cancellable', `${cause} ${status}`);
     }
   }
+});
+
+test('configured tiers decide the customer percentage at each boundary', () => {
+  const tiers = [
+    { minHoursBefore: 72, refundPercent: 90 },
+    { minHoursBefore: 12, refundPercent: 50 },
+    { minHoursBefore: 0, refundPercent: 0 }
+  ];
+  const at = (ms) => {
+    const { preview } = run({ tiers, booking: booking({ pickupDate: after(ms) }) });
+    return [preview.refundPercent, preview.minHoursBefore, preview.refundAmount];
+  };
+  assert.deepEqual(at(72 * HOUR), [90, 72, 450000]);
+  assert.deepEqual(at(72 * HOUR - 1), [50, 12, 250000]);
+  assert.deepEqual(at(12 * HOUR), [50, 12, 250000]);
+  assert.deepEqual(at(12 * HOUR - 1), [0, 0, 0]);
 });
 
 test('several payments are refunded newest first; deposit, pending and failed rows are ignored', () => {

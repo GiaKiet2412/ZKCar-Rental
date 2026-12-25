@@ -2,6 +2,7 @@ import Booking from '../models/Booking.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
 import ProviderPaymentEvent from '../models/ProviderPaymentEvent.js';
 import { buildRefundPreview } from '../services/booking/refundPolicy.js';
+import { getActiveRefundPolicy } from '../services/booking/refundPolicyStore.js';
 
 const ERRORS = {
   invalid_cause: [400, 'Lý do hủy không hợp lệ.'],
@@ -12,6 +13,7 @@ const ERRORS = {
   not_paid: [409, 'Đơn này chưa thanh toán nên không có khoản hoàn.'],
   legacy_booking: [409, 'Đơn này được tạo trước khi có sổ thu chi, cần nhân viên tính tay.'],
   pickup_time_passed: [409, 'Đã quá giờ nhận xe. Vui lòng liên hệ hỗ trợ.'],
+  policy_invalid: [409, 'Chính sách hoàn tiền đang cấu hình không hợp lệ, cần nhân viên kiểm tra.'],
   ledger_inconsistent: [409, 'Số liệu thu chi của đơn không khớp, cần nhân viên kiểm tra.'],
   nothing_to_refund: [409, 'Đơn này không còn khoản tiền thuê nào để hoàn.']
 };
@@ -33,13 +35,19 @@ export const getRefundPreview = async (req, res) => {
     const booking = await Booking.findById(req.params.id).lean();
     if (!booking) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn đặt xe' });
 
+    // Lỗi bên cho thuê/hệ thống không phụ thuộc chính sách cấu hình.
+    const policy = cause === 'customer' ? await getActiveRefundPolicy() : undefined;
+    if (policy === null) return reject(res, 'policy_invalid');
+
     const [records, received] = await Promise.all([
       BookingPaymentRecord.find({ booking: booking._id }).lean(),
       ProviderPaymentEvent.exists({ booking: booking._id, status: 'received' })
     ]);
-    const result = buildRefundPreview({ booking, records, cause, hasReceivedPayment: Boolean(received) });
+    const result = buildRefundPreview({
+      booking, records, cause, tiers: policy?.tiers, hasReceivedPayment: Boolean(received)
+    });
     if (!result.ok) return reject(res, result.code);
-    return res.json({ success: true, preview: result.preview });
+    return res.json({ success: true, preview: { ...result.preview, policySource: policy?.source ?? null } });
   } catch (error) {
     console.error('Error getting refund preview:', error);
     return res.status(500).json({ success: false, message: 'Lỗi khi tính số tiền hoàn' });
