@@ -10,6 +10,8 @@ import {
   myBooking
 } from '../controllers/bookingController.js';
 import { getBookingPaymentSummary, collectBookingPayment, getBalanceDue } from '../controllers/bookingPaymentController.js';
+import { getRefundPreview } from '../controllers/refundPreviewController.js';
+import { getRefundPolicy, updateRefundPolicy } from '../controllers/refundPolicyController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
 import { requireCollectedPayments } from '../middleware/requireCollectedPayments.js';
 import { blockWhenUnderReview } from '../middleware/blockWhenUnderReview.js';
@@ -21,6 +23,8 @@ const router = express.Router();
 // Admin routes - PHẢI ĐẶT TRƯỚC các route có :id
 router.get('/admin/all', protect, checkRole('admin'), getAllBookings);
 router.get('/admin/statistics', protect, checkRole('admin'), getBookingStatistics);
+router.get('/admin/refund-policy', protect, checkRole('admin'), getRefundPolicy);
+router.put('/admin/refund-policy', protect, checkRole('admin'), updateRefundPolicy);
 router.patch('/:id/status', protect, checkRole('admin'), blockWhenUnderReview, requireCollectedPayments(), updateBookingStatus);
 router.patch('/:id/complete', protect, checkRole('admin'), blockWhenUnderReview, requireCollectedPayments({ always: true }), completeBooking);
 router.get('/:id/payment-summary', protect, checkRole('admin'), getBookingPaymentSummary);
@@ -30,6 +34,7 @@ router.post('/:id/collect-payment', protect, checkRole('admin'), collectBookingP
 router.get('/my-bookings', protect, myBooking);
 router.post('/', optionalAuth, enforceServerQuote, issueBookingAccessToken, createBooking);
 router.get('/:id/balance-due', optionalAuth, requireBookingAccess((req) => req.params.id), getBalanceDue);
+router.get('/:id/refund-preview', optionalAuth, requireBookingAccess((req) => req.params.id), getRefundPreview);
 router.get('/:id', optionalAuth, requireBookingAccess((req) => req.params.id), getBookingById);
 router.patch('/:id/cancel', protect, blockWhenUnderReview, cancelBooking);
 
