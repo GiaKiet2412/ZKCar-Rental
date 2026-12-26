@@ -1,4 +1,5 @@
-import { getBookingFinancialSummary, isLedgerComplete } from './bookingLedger.js';
+import BookingPaymentRecord from '../../models/BookingPaymentRecord.js';
+import { getBookingFinancialSummary, isLedgerComplete, summarizeLedger } from './bookingLedger.js';
 
 // Chặn bắt đầu chuyến (ongoing) hoặc hoàn thành (completed) khi đơn có sổ thu chi đầy đủ mà còn khoản chưa thu
 // (tiền thuê còn thiếu hoặc tiền thế chấp chưa thu). Đơn thanh toán trước khi có sổ (không có ledgerVersion)
@@ -32,4 +33,18 @@ export const assertPaymentsCollected = async (booking, { session } = {}) => {
   const summary = await getBookingFinancialSummary(booking, { session });
   const outstanding = evaluateCollectionGate(booking, summary);
   if (outstanding) throw new CollectionGateError(outstanding.rental, outstanding.deposit);
+};
+
+// Cho danh sách Admin: gắn khoản còn phải thu (tiền thuê và thế chấp, tính từ sổ như lúc chặn bàn giao) vào đơn
+// confirmed có sổ đầy đủ, chỉ bằng một truy vấn. Đơn khác giữ nguyên.
+export const attachCollectionDue = async (bookings) => {
+  const plain = bookings.map((booking) => booking.toJSON());
+  const gated = plain.filter((booking) => booking.status === 'confirmed' && isLedgerComplete(booking));
+  if (!gated.length) return plain;
+  const records = await BookingPaymentRecord.find({ booking: { $in: gated.map((booking) => booking._id) } }).lean();
+  for (const booking of gated) {
+    const summary = summarizeLedger(booking, records.filter((record) => String(record.booking) === String(booking._id)));
+    booking.collectionDue = { rental: summary.rental.outstanding, deposit: summary.deposit.outstanding };
+  }
+  return plain;
 };

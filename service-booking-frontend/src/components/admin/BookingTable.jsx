@@ -60,16 +60,28 @@ const BookingTable = ({
   };
 
   // Đơn có sổ thu chi đầy đủ còn khoản chưa thu: phải ghi nhận thu tiền (trong chi tiết đơn) trước khi giao xe.
+  // collectionDue do server tính từ sổ (tiền thuê + thế chấp); remainingAmount chỉ là tiền thuê, dùng khi server cũ chưa trả.
   const needsCollection = (booking) => {
-    return booking.status === "confirmed" && booking.ledgerVersion >= 1 && booking.remainingAmount > 0 && !booking.needsReview;
+    const due = booking.collectionDue
+      ? booking.collectionDue.rental + booking.collectionDue.deposit
+      : booking.remainingAmount;
+    return booking.status === "confirmed" && booking.ledgerVersion >= 1 && due > 0 && !booking.needsReview;
   };
 
   const canUpdateToOngoing = (booking) => {
-    return booking.status === "confirmed" && !booking.needsReview && !needsCollection(booking);
+    return booking.status === "confirmed" && booking.paymentStatus === "paid" && !booking.needsReview && !needsCollection(booking);
+  };
+
+  // Nhãn nhắc việc theo giờ; không tự đổi trạng thái.
+  const getDueLabel = (booking) => {
+    const now = Date.now();
+    if (booking.status === "ongoing" && now > new Date(booking.returnDate).getTime()) return "Quá giờ trả xe";
+    if (booking.status === "confirmed" && now >= new Date(booking.pickupDate).getTime()) return "Đến giờ giao xe";
+    return null;
   };
 
   const canComplete = (booking) => {
-    return ["confirmed", "ongoing"].includes(booking.status) && !booking.needsReview && !needsCollection(booking);
+    return booking.status === "ongoing" && !booking.needsReview;
   };
 
   if (bookings.length === 0) {
@@ -238,6 +250,12 @@ const BookingTable = ({
                       </span>
                     )}
 
+                    {getDueLabel(booking) && (
+                      <span className="text-xs font-semibold text-amber-700 whitespace-nowrap">
+                        {getDueLabel(booking)}
+                      </span>
+                    )}
+
                     {canUpdateToConfirmed(booking) && (
                       <button
                         onClick={() => onUpdateStatus(booking._id, "confirmed")}
@@ -262,7 +280,7 @@ const BookingTable = ({
                       <button
                         onClick={() => onUpdateStatus(booking._id, "ongoing")}
                         className="text-blue-600 hover:text-blue-900 p-2 rounded-md hover:bg-blue-50 transition"
-                        title="Bắt đầu chuyến đi"
+                        title="Xác nhận bàn giao xe"
                       >
                         <FaCheck size={16} />
                       </button>
@@ -272,7 +290,7 @@ const BookingTable = ({
                       <button
                         onClick={() => onComplete(booking._id)}
                         className="text-purple-600 hover:text-purple-900 p-2 rounded-md hover:bg-purple-50 transition"
-                        title="Hoàn thành"
+                        title="Xác nhận nhận lại xe"
                       >
                         <FaCheck size={16} />
                       </button>

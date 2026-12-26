@@ -29,7 +29,7 @@ const call = async (handler, req) => {
 const actions = {
   status: (id, status) => call(updateBookingStatus, { params: { id: String(id) }, body: { status } }),
   cancel: (id) => call(cancelBooking, { params: { id: String(id) }, user: { _id: new mongoose.Types.ObjectId(), role: 'admin' }, body: {} }),
-  complete: (id) => call(completeBooking, { params: { id: String(id) }, body: {} })
+  complete: (id) => call(completeBooking, { params: { id: String(id) }, body: { confirmReturn: true } })
 };
 
 test('needsReview bookings cannot change status; concurrent flagging wins over Admin (MongoDB Replica Set)', { skip: !uri }, async (t) => {
@@ -101,10 +101,11 @@ test('needsReview bookings cannot change status; concurrent flagging wins over A
   });
 
   await t.test('đơn bình thường vẫn đổi trạng thái như trước', async () => {
-    const booking = await makeBooking();
+    const booking = await makeBooking({ paymentStatus: 'paid' });
     const confirmed = await actions.status(booking._id, 'confirmed');
     assert.equal(confirmed.statusCode, 200);
     assert.equal((await reload(booking)).status, 'confirmed');
+    await Booking.updateOne({ _id: booking._id }, { $set: { status: 'ongoing' } });
 
     const completed = await actions.complete(booking._id);
     assert.equal(completed.statusCode, 200);
@@ -112,7 +113,7 @@ test('needsReview bookings cannot change status; concurrent flagging wins over A
     assert.equal((await reload(booking)).status, 'completed');
 
     const again = await actions.complete(booking._id);
-    assert.equal(again.statusCode, 400);
+    assert.equal(again.statusCode, 409);
 
     const toCancel = await makeBooking();
     const cancelled = await actions.cancel(toCancel._id);
@@ -142,11 +143,11 @@ test('needsReview bookings cannot change status; concurrent flagging wins over A
   });
 
   await t.test('đồng thời: callback gắn cờ trước khi commit thì hoàn thành chuyến bị chặn', async () => {
-    const booking = await makeBooking({ status: 'confirmed', paymentStatus: 'paid' });
+    const booking = await makeBooking({ status: 'ongoing', paymentStatus: 'paid' });
     const res = await flagWhileAdminActs(booking, () => actions.complete(booking._id));
     assert.equal(res.statusCode, 409);
     const after = await reload(booking);
-    assert.equal(after.status, 'confirmed');
+    assert.equal(after.status, 'ongoing');
     assert.equal(after.needsReview, true);
   });
 });
