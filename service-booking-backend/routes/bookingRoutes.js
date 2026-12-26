@@ -11,6 +11,7 @@ import {
 } from '../controllers/bookingController.js';
 import { getBookingPaymentSummary, collectBookingPayment, getBalanceDue } from '../controllers/bookingPaymentController.js';
 import { getRefundPreview } from '../controllers/refundPreviewController.js';
+import { executeBookingRefund, resolveBookingRefund } from '../controllers/refundExecutionController.js';
 import { getRefundPolicy, updateRefundPolicy } from '../controllers/refundPolicyController.js';
 import { correctBookingStatus, getLifecycleReport } from '../controllers/bookingLifecycleController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
@@ -32,6 +33,8 @@ router.patch('/:id/status', protect, checkRole('admin'), blockWhenUnderReview, r
 router.patch('/:id/complete', protect, checkRole('admin'), blockWhenUnderReview, requireCollectedPayments({ always: true }), completeBooking);
 router.get('/:id/payment-summary', protect, checkRole('admin'), getBookingPaymentSummary);
 router.post('/:id/collect-payment', protect, checkRole('admin'), collectBookingPayment);
+router.post('/:id/refund', protect, checkRole('admin'), executeBookingRefund);
+router.patch('/:id/refunds/:recordId', protect, checkRole('admin'), resolveBookingRefund);
 
 // User routes - CHO PHÉP GUEST TẠO BOOKING
 router.get('/my-bookings', protect, myBooking);

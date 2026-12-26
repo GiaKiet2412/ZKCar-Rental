@@ -6,6 +6,7 @@ import emailService from './emailService.js';
 import { runCouponTransaction, redeemCouponForBooking } from './couponReservationService.js';
 import { findConflictingPaidBooking } from './booking/vehicleAvailability.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
+import { getRefundPolicySnapshot } from './booking/refundPolicyStore.js';
 import {
   inferAllocationFromAmount, validateAllocation, recordOnlinePayment,
   getEventAllocation, summarizeLedger, isLedgerComplete
@@ -164,6 +165,7 @@ export const processVnpayCallback = async ({
     } }
   );
 
+  const refundPolicy = await getRefundPolicySnapshot();
   const settlement = await runCouponTransaction(async (session) => {
     const currentEvent = await ProviderPaymentEvent.findById(event._id).session(session);
     if (!currentEvent) throw new Error('Persisted VNPay payment event disappeared');
@@ -256,6 +258,7 @@ export const processVnpayCallback = async ({
     current.paidAt = new Date();
     // Đơn chưa từng thu tiền nên sổ thu chi của nó đầy đủ kể từ lần chốt này.
     current.ledgerVersion = 1;
+    current.refundPolicySnapshot = refundPolicy;
     await current.save({ session });
     await redeemCouponForBooking({ bookingId, session });
 
