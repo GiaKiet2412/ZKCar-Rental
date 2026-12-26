@@ -32,7 +32,7 @@ test('refund preview over ledgers with earlier refunds (MongoDB Replica Set)', {
     const booking = await Booking.create({
       vehicle: new mongoose.Types.ObjectId(),
       pickupDate: new Date(Date.now() + 2 * HOUR), returnDate: new Date(Date.now() + 26 * HOUR),
-      originalAmount: 1000000, finalAmount: 1000000, status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1
+      originalAmount: 1000000, finalAmount: 1000000, status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1, paidAt: new Date(Date.now() - 48 * HOUR)
     });
     const base = { booking: booking._id, component: 'rental', method: 'cash' };
     const payment = await BookingPaymentRecord.create({ ...base, type: 'payment', amount: 1000000 });
