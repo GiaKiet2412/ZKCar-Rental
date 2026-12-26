@@ -5,6 +5,7 @@ import { persistBookingWithCoupon, releaseCouponForBooking } from '../services/c
 import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
 import emailService from '../services/emailService.js';
+import { attachCollectionDue } from '../services/payment/handoverGate.js';
 import { BookingUnderReviewError, sendUnderReview } from '../middleware/blockWhenUnderReview.js';
 import {
   CancellationRuleError, getCancelBlockReason, getReceivedPaymentBlockReason
@@ -407,7 +408,7 @@ export const getAllBookings = async (req, res) => {
 
     res.json({
       success: true,
-      bookings,
+      bookings: await attachCollectionDue(bookings),
       totalPages: Math.ceil(count / limit),
       currentPage: parseInt(page),
       totalBookings: count
