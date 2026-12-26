@@ -82,7 +82,7 @@ test('starting or completing a trip requires every amount to be collected (Mongo
 
   await t.test('cannot start the trip while rental or deposit is still owed', async () => {
     const booking = await confirmedHoldBooking();
-    const res = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    const res = await call(updateBookingStatus, booking, { status: 'ongoing', confirmHandover: true });
 
     assert.equal(res.statusCode, 409);
     assert.equal(res.body.code, 'payment_outstanding');
@@ -92,8 +92,8 @@ test('starting or completing a trip requires every amount to be collected (Mongo
 
   await t.test('cannot complete a booking straight from confirmed while money is owed', async () => {
     const booking = await confirmedHoldBooking();
-    const viaComplete = await call(completeBooking, booking);
-    const viaStatus = await call(updateBookingStatus, booking, { status: 'completed' });
+    const viaComplete = await call(completeBooking, booking, { confirmReturn: true });
+    const viaStatus = await call(updateBookingStatus, booking, { status: 'completed', confirmReturn: true });
 
     assert.equal(viaComplete.statusCode, 409);
     assert.equal(viaStatus.statusCode, 409);
@@ -104,11 +104,11 @@ test('starting or completing a trip requires every amount to be collected (Mongo
     const booking = await confirmedHoldBooking();
     await collectAll(booking);
 
-    const started = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    const started = await call(updateBookingStatus, booking, { status: 'ongoing', confirmHandover: true });
     assert.equal(started.statusCode, 200);
     assert.equal(await statusOf(booking), 'ongoing');
 
-    const completed = await call(completeBooking, booking);
+    const completed = await call(completeBooking, booking, { confirmReturn: true });
     assert.equal(completed.statusCode, 200);
     assert.equal(await statusOf(booking), 'completed');
   });
@@ -125,7 +125,7 @@ test('starting or completing a trip requires every amount to be collected (Mongo
       transactionNo: `TX-${orderId}`, bankCode: 'TEST', payDate: '20261201070000'
     });
 
-    const blocked = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    const blocked = await call(updateBookingStatus, booking, { status: 'ongoing', confirmHandover: true });
     assert.equal(blocked.statusCode, 409);
     assert.equal(blocked.body.code, 'payment_outstanding');
     assert.deepEqual(blocked.body.outstanding, { rental: 0, deposit: 3000000 });
@@ -135,7 +135,7 @@ test('starting or completing a trip requires every amount to be collected (Mongo
       bookingId: booking._id.toString(), actorId: new mongoose.Types.ObjectId(), method: 'cash',
       idempotencyKey: `key-${new mongoose.Types.ObjectId()}`, expectedAmount: 3000000
     });
-    const started = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    const started = await call(updateBookingStatus, booking, { status: 'ongoing', confirmHandover: true });
     assert.equal(started.statusCode, 200);
     assert.equal(await statusOf(booking), 'ongoing');
     assert.equal((await Booking.findById(booking._id)).paymentType, 'full');
@@ -153,14 +153,14 @@ test('starting or completing a trip requires every amount to be collected (Mongo
       transactionNo: `TX-${orderId}`, bankCode: 'TEST', payDate: '20261201070000'
     });
 
-    const res = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    const res = await call(updateBookingStatus, booking, { status: 'ongoing', confirmHandover: true });
     assert.equal(res.statusCode, 200);
     assert.equal(await statusOf(booking), 'ongoing');
   });
 
   await t.test('a booking paid before the ledger existed keeps the old behaviour', async () => {
     const booking = await newBooking({ status: 'confirmed', paymentStatus: 'paid', paidAmount: 500000, remainingAmount: 4500000 });
-    const res = await call(updateBookingStatus, booking, { status: 'ongoing' });
+    const res = await call(updateBookingStatus, booking, { status: 'ongoing', confirmHandover: true });
     assert.equal(res.statusCode, 200);
     assert.equal(await statusOf(booking), 'ongoing');
   });
