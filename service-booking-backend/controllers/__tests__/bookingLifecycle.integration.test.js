@@ -147,10 +147,57 @@ test('booking lifecycle: handover, return, correction and report (MongoDB Replic
       assert.deepEqual(returns.map((res) => res.status).sort(), [200, 409]);
       assert.equal(await counter(), before + 1);
     }
-    const raced = await makeBooking({ paymentStatus: 'pending' });
-    const [, cancelled] = await Promise.all([handover(raced), setStatus(raced, 'cancelled')]);
+  });
+
+  // D2-0: đơn đã thanh toán không hủy được qua luồng thông thường, kể cả khi đua với bàn giao.
+  await t.test('a paid booking is handed over, never cancelled, when both arrive together', async () => {
+    const cancels = [
+      (b) => setStatus(b, 'cancelled'),
+      (b) => request('PATCH', `/${b._id}/cancel`, { reason: 'đổi ý' }, customer.auth)
+    ];
+    for (const cancel of cancels) {
+      for (let i = 0; i < 5; i += 1) {
+        const booking = await makeBooking({ user: customer._id });
+        const [handed, cancelled] = await Promise.all([handover(booking), cancel(booking)]);
+        assert.equal(handed.status, 200);
+        // Hủy chạy trước bàn giao: paid_booking; chạy sau: booking_not_cancellable.
+        assert.ok(['paid_booking', 'booking_not_cancellable'].includes(cancelled.body.code), cancelled.body.code);
+        const after = await reload(booking);
+        assert.equal(after.status, 'ongoing');
+        assert.ok(after.handedOverAt);
+      }
+    }
+  });
+
+  await t.test('an unpaid booking racing a handover is cancelled and never handed over', async () => {
+    const booking = await makeBooking({ paymentStatus: 'pending' });
+    const [handed, cancelled] = await Promise.all([handover(booking), setStatus(booking, 'cancelled')]);
+    assert.ok(handed.status >= 400);
     assert.equal(cancelled.status, 200);
-    assert.equal((await reload(raced)).status, 'cancelled');
+    const after = await reload(booking);
+    assert.equal(after.status, 'cancelled');
+    assert.equal(after.handedOverAt, undefined);
+  });
+
+  await t.test('the admin list reports the rental and deposit still due, matching the handover gate', async () => {
+    const extra = { ledgerVersion: 1, depositAmount: 3000000, remainingAmount: 0 };
+    const owing = await makeBooking(extra);
+    const settled = await makeBooking(extra);
+    const legacy = await makeBooking({ depositAmount: 3000000 });
+    const pay = (b, component, amount) => BookingPaymentRecord.create({
+      booking: b._id, component, type: 'payment', amount, method: 'cash'
+    });
+    await pay(owing, 'rental', 1000000);
+    await pay(settled, 'rental', 1000000);
+    await pay(settled, 'deposit', 3000000);
+
+    const { body } = await request('GET', '/admin/all?limit=1000');
+    const listed = (b) => body.bookings.find((item) => item._id === String(b._id));
+    assert.deepEqual(listed(owing).collectionDue, { rental: 0, deposit: 3000000 });
+    assert.deepEqual(listed(settled).collectionDue, { rental: 0, deposit: 0 });
+    assert.equal(listed(legacy).collectionDue, undefined);
+    assert.equal((await handover(owing)).body.code, 'payment_outstanding');
+    assert.equal((await handover(settled)).status, 200);
   });
 
   await t.test('corrections need a reason, keep history and recompute the counter', async () => {
