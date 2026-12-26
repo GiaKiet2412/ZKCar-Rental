@@ -29,6 +29,10 @@ const bookingPaymentRecordSchema = new mongoose.Schema({
   parentRecord: { type: mongoose.Schema.Types.ObjectId, ref: 'BookingPaymentRecord' },
   // Giao dịch VNPay đã sinh ra dòng này (để đối chiếu với nhà cung cấp và chống ghi trùng).
   providerEvent: { type: mongoose.Schema.Types.ObjectId, ref: 'ProviderPaymentEvent' },
+  // Admin xác nhận kết quả của lệnh hoàn đang chờ.
+  resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  resolvedAt: { type: Date },
+  resolutionNote: { type: String },
   // Mã chống trùng cho các khoản nhập tay (D1c).
   idempotencyKey: { type: String }
 }, { timestamps: true });

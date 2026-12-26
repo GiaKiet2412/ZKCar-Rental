@@ -1,19 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRefundPreview } from '../refundPolicy.js';
+import { validateRefundPolicy } from '../refundTiers.js';
 
 const HOUR = 60 * 60 * 1000;
-// Tỷ lệ chỉ dùng cho test; hệ thống không có tỷ lệ mặc định.
+// Tỷ lệ chỉ dùng cho test (dạng tỷ lệ hoàn của D2a, được đổi sang tỷ lệ phí).
 const TIERS = [{ minHoursBefore: 24, refundPercent: 100 }, { minHoursBefore: 0, refundPercent: 80 }];
 const now = new Date('2026-12-01T00:00:00Z');
 const after = (ms) => new Date(now.getTime() + ms);
 const booking = (extra = {}) => ({
-  status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1, pickupDate: after(48 * HOUR), ...extra
+  status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1, finalAmount: 500000, pickupDate: after(48 * HOUR), ...extra
 });
 const row = (id, amount, extra = {}) => ({
   _id: id, component: 'rental', type: 'payment', status: 'completed', method: 'vnpay', amount, occurredAt: after(-HOUR), ...extra
 });
-const run = (args) => buildRefundPreview({ booking: booking(), records: [row('a', 500000)], now, tiers: TIERS, ...args });
+const run = ({ tiers = TIERS, ...args } = {}) => buildRefundPreview({
+  booking: booking(), records: [row('a', 500000)], now, policy: validateRefundPolicy({ tiers }).policy, ...args
+});
 const amounts = (result) => result.preview.allocations.map((item) => [item.recordId, item.refundAmount]);
 
 test('100% from 24 hours before pickup, 80% inside 24 hours', () => {
@@ -31,12 +34,13 @@ test('owner or system fault refunds 100% before pickup, whatever the customer ti
   }
 });
 
-test('every cause is rejected at and after the pickup time', () => {
-  for (const cause of ['customer', 'owner', 'system']) {
-    assert.equal(run({ cause, booking: booking({ pickupDate: after(1) }) }).ok, true, cause);
-    for (const ms of [0, -1, -48 * HOUR]) {
-      assert.equal(run({ cause, booking: booking({ pickupDate: after(ms) }) }).code, 'pickup_time_passed', `${cause} ${ms}`);
-    }
+test('a customer cannot cancel at or after pickup; lessor or system fault still can', () => {
+  for (const ms of [0, -1, -48 * HOUR]) {
+    const late = booking({ pickupDate: after(ms) });
+    assert.equal(run({ booking: late }).code, 'pickup_time_passed', `${ms}`);
+    for (const cause of ['owner', 'system']) assert.equal(run({ cause, booking: late }).preview.refundAmount, 500000);
+  }
+  for (const cause of ['customer', 'owner', 'system', 'no_show']) {
     for (const status of ['ongoing', 'completed']) {
       assert.equal(run({ cause, booking: booking({ status }) }).code, 'booking_not_cancellable', `${cause} ${status}`);
     }
@@ -68,11 +72,12 @@ test('several payments are refunded newest first; deposit, pending and failed ro
     row('failed', 700000, { status: 'failed' }),
     row('cancelled', 700000, { status: 'cancelled' })
   ];
-  const full = run({ records });
+  const contract = { finalAmount: 2000000 };
+  const full = run({ records, booking: booking(contract) });
   assert.equal(full.preview.rentalCollected, 2000000);
   assert.deepEqual(amounts(full), [['balance', 1500000], ['hold', 500000]]);
   // 80% = 1.600.000: khoản mới nhất hoàn hết trước, phí nằm ở khoản cũ nhất.
-  const late = run({ records, booking: booking({ pickupDate: after(HOUR) }) });
+  const late = run({ records, booking: booking({ ...contract, pickupDate: after(HOUR) }) });
   assert.deepEqual(amounts(late), [['balance', 1500000], ['hold', 100000]]);
   assert.equal(late.preview.cancellationFee, 400000);
 });
@@ -110,10 +115,3 @@ test('bookings that cannot be previewed', () => {
   assert.equal(code({ cause: 'other' }), 'invalid_cause');
 });
 
-test('without a configured policy only lessor or system fault can be previewed', () => {
-  assert.equal(run({ tiers: [] }).code, 'policy_not_configured');
-  assert.equal(buildRefundPreview({ booking: booking(), records: [row('a', 500000)], now }).code, 'policy_not_configured');
-  for (const cause of ['owner', 'system']) {
-    assert.equal(run({ cause, tiers: [] }).preview.refundAmount, 500000);
-  }
-});

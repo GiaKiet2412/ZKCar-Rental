@@ -107,6 +107,26 @@ const bookingSchema = new mongoose.Schema({
     }
   }],
 
+  // Chính sách phí hủy tại lúc thanh toán; đổi chính sách không đổi điều khoản của đơn đã trả tiền.
+  refundPolicySnapshot: { type: mongoose.Schema.Types.Mixed },
+  // Điều khoản đã chốt khi Admin hủy đơn đã thanh toán; dùng cho chống gửi trùng và hoàn lại lần lỗi.
+  cancellation: {
+    type: new mongoose.Schema({
+      cause: String,
+      reason: String,
+      feePercent: Number,
+      rentalContractAmount: Number,
+      policyFee: Number,
+      cancellationFee: Number,
+      refundTotal: Number,
+      by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      at: Date,
+      updatedAt: Date,
+      requests: [{ _id: false, key: String, expectedRefundAmount: Number, at: Date }]
+    }, { _id: false }),
+    default: undefined
+  },
+
   // Đơn cần admin xem xét (ví dụ: khách đã thanh toán nhưng xe đã có người đặt trùng giờ)
   needsReview: { type: Boolean, default: false },
   reviewReason: { type: String },

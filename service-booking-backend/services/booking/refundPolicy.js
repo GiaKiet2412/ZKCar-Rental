@@ -1,23 +1,36 @@
-import { isLedgerComplete } from '../payment/bookingLedger.js';
+import { isLedgerComplete, summarizeLedger } from '../payment/bookingLedger.js';
 import { findRefundTier } from './refundTiers.js';
 
-// Chính sách hoàn tiền thuê khi hủy đơn đã thanh toán. Hàm thuần: không đọc, không ghi dữ liệu.
-// Chỉ tính trên tiền thuê thực thu trong sổ; tiền thế chấp không thuộc chính sách này (D4).
-export const REFUND_CAUSES = ['customer', 'owner', 'system'];
+// Tính tiền hoàn khi hủy đơn đã thanh toán. Hàm thuần: không đọc, không ghi dữ liệu.
+// Xem trước và thực hiện hoàn tiền dùng chung hàm này.
+// Phí tính trên giá trị hợp đồng thuê sau giảm giá; tiền hoàn chỉ lấy từ tiền thuê thực thu, khách không phải trả thêm.
+// Tiền thế chấp không thuộc chính sách này (D4).
+export const REFUND_CAUSES = ['customer', 'owner', 'system', 'no_show'];
 
+const HOUR = 60 * 60 * 1000;
 const sum = (rows) => rows.reduce((total, row) => total + row.amount, 0);
 const time = (value) => new Date(value || 0).getTime();
 
-const getBlockReason = ({ booking, now, hasReceivedPayment }) => {
+const getBlockReason = ({ booking, cause, now, hasReceivedPayment, policy }) => {
   if (booking.needsReview) return 'needs_review';
-  if (booking.status === 'cancelled') return 'booking_already_cancelled';
-  if (!['pending', 'confirmed'].includes(booking.status)) return 'booking_not_cancellable';
+  // Đơn đã hủy qua luồng hoàn tiền: chỉ còn được hoàn lại phần lỗi/hủy lệnh, theo đúng điều khoản đã chốt.
+  const { cancellation } = booking;
+  if (booking.status === 'cancelled') {
+    if (!cancellation?.cause) return 'booking_already_cancelled';
+    if (cancellation.cause !== cause) return 'cause_mismatch';
+    return hasReceivedPayment ? 'payment_processing' : null;
+  }
+  // Đã bàn giao thì không còn là hủy đơn.
+  if (!['pending', 'confirmed'].includes(booking.status) || booking.handedOverAt) return 'booking_not_cancellable';
   if (hasReceivedPayment) return 'payment_processing';
   if (booking.paymentStatus !== 'paid') return 'not_paid';
   // Đơn thanh toán trước khi có sổ: không biết chính xác đã thu bao nhiêu.
   if (!isLedgerComplete(booking)) return 'legacy_booking';
-  // Từ giờ nhận xe trở đi không xem trước cho bất kỳ lý do hủy nào.
-  if (now.getTime() >= time(booking.pickupDate)) return 'pickup_time_passed';
+  if (cause === 'customer' && now.getTime() >= time(booking.pickupDate)) return 'pickup_time_passed';
+  if (cause === 'no_show') {
+    if (booking.status !== 'confirmed') return 'booking_not_cancellable';
+    if (now.getTime() < time(booking.pickupDate) + policy.noShowAfterHours * HOUR) return 'no_show_too_early';
+  }
   return null;
 };
 
@@ -49,31 +62,52 @@ const readRentalLedger = (records) => {
   return { sources: [...sources.values()], collected: sum(payments), refunded };
 };
 
-// Tổng số tiền thuê chính sách cho hoàn, chưa trừ các khoản đã hoàn. Cách tính phí hủy chỉ nằm ở đây:
-// nếu nghiệp vụ đổi sang tính theo giá trị hợp đồng thì sửa hàm này (booking đã được truyền sẵn).
-// Hiện tại: tỷ lệ trên tiền thuê đã thu.
-const getPolicyRefundTotal = ({ rentalCollected, refundPercent }) => Math.round((rentalCollected * refundPercent) / 100);
+// Miễn phí trong những giờ đầu kể từ lúc thanh toán. paidAt do server ghi khi chốt thanh toán.
+const isWithinGrace = ({ booking, payments, now, graceHours }) => {
+  const paidAt = booking.paidAt
+    ? time(booking.paidAt)
+    : Math.min(...payments.map((payment) => time(payment.createdAt) || Infinity));
+  // Không biết lúc thanh toán thì không áp dụng miễn phí.
+  return graceHours > 0 && Number.isFinite(paidAt) && now.getTime() - paidAt <= graceHours * HOUR;
+};
 
-// tiers: chính sách khách tự hủy (đã validate), rỗng nếu chưa cấu hình. Lỗi bên cho thuê/hệ thống luôn hoàn 100%.
+// Tỷ lệ phí hủy.
+const getFee = ({ booking, payments, cause, now, policy }) => {
+  if (cause === 'no_show') return { feePercent: policy.noShowFeePercent };
+  if (cause !== 'customer') return { feePercent: policy.faultFeePercent };
+  if (isWithinGrace({ booking, payments, now, graceHours: policy.graceHours })) {
+    return { feePercent: 0, withinGracePeriod: true };
+  }
+  const tier = findRefundTier(policy.tiers, time(booking.pickupDate) - now.getTime());
+  return { feePercent: tier.feePercent, minHoursBefore: tier.minHoursBefore };
+};
+
+// policy: chính sách đã validate (bản lưu trên đơn hoặc bản hiện hành); không cần khi đơn đã hủy.
 export const buildRefundPreview = ({
-  booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false, tiers = []
+  booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false, policy
 }) => {
   if (!REFUND_CAUSES.includes(cause)) return { ok: false, code: 'invalid_cause' };
-  const blocked = getBlockReason({ booking, now, hasReceivedPayment });
+  const blocked = getBlockReason({ booking, cause, now, hasReceivedPayment, policy });
   if (blocked) return { ok: false, code: blocked };
-  if (cause === 'customer' && tiers.length === 0) return { ok: false, code: 'policy_not_configured' };
 
   const ledger = readRentalLedger(records);
   if (!ledger) return { ok: false, code: 'ledger_inconsistent' };
   const { collected: rentalCollected, refunded: rentalRefunded } = ledger;
   if (rentalCollected - rentalRefunded <= 0) return { ok: false, code: 'nothing_to_refund' };
 
-  // Phí hủy là phần tiền đã thu không được hoàn, nên khách không bao giờ phải trả thêm.
-  // Phần đã/đang hoàn được trừ vào mức chính sách cho hoàn.
-  const tier = cause === 'customer' ? findRefundTier(tiers, time(booking.pickupDate) - now.getTime()) : null;
-  const refundPercent = tier ? tier.refundPercent : 100;
-  const policyTotal = getPolicyRefundTotal({ booking, rentalCollected, refundPercent });
-  const refundAmount = Math.max(policyTotal - rentalRefunded, 0);
+  const cancelled = booking.status === 'cancelled';
+  const terms = cancelled
+    ? booking.cancellation
+    : getFee({ booking, payments: ledger.sources.map(({ payment }) => payment), cause, now, policy });
+  const { feePercent } = terms;
+  const rentalContractAmount = cancelled ? terms.rentalContractAmount : booking.finalAmount;
+  if (!isVnd(rentalContractAmount)) return { ok: false, code: 'ledger_inconsistent' };
+  // policyFee là phí theo hợp đồng; chỉ giữ tối đa bằng số đã thu, phần thiếu không thu thêm.
+  const policyFee = cancelled ? terms.policyFee : Math.round((rentalContractAmount * feePercent) / 100);
+  // Mức được hoàn gồm cả phần đã/đang hoàn trước đó.
+  const refundTotal = cancelled ? terms.refundTotal : Math.max(rentalCollected - policyFee, 0);
+  const refundAmount = Math.max(refundTotal - rentalRefunded, 0);
+  if (cancelled && refundAmount === 0) return { ok: false, code: 'nothing_to_refund' };
 
   // Khoản thu mới nhất đứng trước.
   const sources = ledger.sources.sort(({ payment: a }, { payment: b }) => time(b.occurredAt) - time(a.occurredAt)
@@ -97,8 +131,12 @@ export const buildRefundPreview = ({
   return {
     ok: true,
     preview: {
-      cause, refundPercent, minHoursBefore: tier?.minHoursBefore ?? null, calculatedAt: now, pickupDate: booking.pickupDate,
-      rentalCollected, rentalRefunded,
+      cause, feePercent, refundPercent: 100 - feePercent, minHoursBefore: terms.minHoursBefore ?? null,
+      withinGracePeriod: Boolean(terms.withinGracePeriod), calculatedAt: now, pickupDate: booking.pickupDate,
+      rentalContractAmount, policyFee,
+      rentalCollected, rentalRefunded, refundTotal,
+      // Thế chấp đang giữ: chỉ để Admin biết, chưa xử lý ở đây (D4).
+      depositHeld: summarizeLedger(booking, records).deposit.held,
       cancellationFee: rentalCollected - rentalRefunded - refundAmount,
       refundAmount, allocations
     }

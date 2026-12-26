@@ -78,6 +78,8 @@ test('refund preview API (MongoDB Replica Set)', { skip: !uri }, async (t) => {
       bookingId: String(booking._id), orderId, amount, responseCode: '00',
       transactionNo: `TX-${orderId}`, bankCode: 'TEST', payDate: '20261201070000'
     });
+    // Ngoài giờ miễn phí kể từ lúc thanh toán.
+    await Booking.updateOne({ _id: booking._id }, { $set: { paidAt: new Date(Date.now() - 48 * HOUR) } });
   };
   const snapshot = async (booking) => JSON.stringify([
     await Booking.findById(booking._id).lean(),

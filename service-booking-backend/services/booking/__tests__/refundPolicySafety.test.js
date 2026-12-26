@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRefundPreview } from '../refundPolicy.js';
+import { validateRefundPolicy } from '../refundTiers.js';
 
 const HOUR = 60 * 60 * 1000;
 const TIERS = [{ minHoursBefore: 24, refundPercent: 100 }, { minHoursBefore: 0, refundPercent: 80 }];
@@ -10,8 +11,8 @@ const row = (id, amount, extra = {}) => ({
 });
 const refund = (parentRecord, amount, extra = {}) => row(`r-${parentRecord}-${amount}`, amount, { type: 'refund', parentRecord, ...extra });
 const run = (records, hoursToPickup = 1, cause = 'customer') => buildRefundPreview({
-  booking: { status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1, pickupDate: new Date(now.getTime() + hoursToPickup * HOUR) },
-  records, now, cause, tiers: TIERS
+  booking: { status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1, finalAmount: 1000000, pickupDate: new Date(now.getTime() + hoursToPickup * HOUR) },
+  records, now, cause, policy: validateRefundPolicy({ tiers: TIERS }).policy
 });
 const money = ({ preview }) => [preview.refundAmount, preview.cancellationFee];
 const total = ({ preview }) => preview.allocations.reduce((sum, item) => sum + item.refundAmount, 0);
