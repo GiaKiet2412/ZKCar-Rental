@@ -133,7 +133,8 @@ test('refund execution (MongoDB Replica Set)', { skip: !uri }, async (t) => {
     assert.equal((await resolve(b, rows[0], 'completed')).body.alreadyResolved, true);
     assert.equal((await resolve(b, rows[0], 'failed')).body.code, 'refund_already_resolved');
     assert.equal((await resolve(b, rows[1], 'completed')).status, 200);
-    assert.equal((await reload(b)).paymentStatus, 'refunded');
+    // Hoàn một phần (còn phí và thế chấp) không được ghi là đã hoàn tiền.
+    assert.equal((await reload(b)).paymentStatus, 'paid');
   });
 
   await t.test('hold only: the fee is on the contract amount, capped at what was collected', async () => {
