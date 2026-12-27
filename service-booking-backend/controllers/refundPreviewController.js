@@ -4,6 +4,7 @@ import ProviderPaymentEvent from '../models/ProviderPaymentEvent.js';
 import { buildRefundPreview } from '../services/booking/refundPolicy.js';
 import { getBookingRefundPolicy } from '../services/booking/refundPolicyStore.js';
 import { REFUND_ERRORS } from '../services/booking/refundErrors.js';
+import { findUnappliedEventIds, splitLedger } from '../services/booking/unappliedMoney.js';
 
 const reject = (res, code) => {
   const [status, message] = REFUND_ERRORS[code];
@@ -26,12 +27,14 @@ export const getRefundPreview = async (req, res) => {
     const policy = cancelled ? undefined : getBookingRefundPolicy(booking);
     if (policy === null) return reject(res, 'policy_invalid');
 
-    const [records, received] = await Promise.all([
+    const [records, received, unappliedIds] = await Promise.all([
       BookingPaymentRecord.find({ booking: booking._id }).lean(),
-      ProviderPaymentEvent.exists({ booking: booking._id, status: 'received' })
+      ProviderPaymentEvent.exists({ booking: booking._id, status: 'received' }),
+      findUnappliedEventIds(booking._id)
     ]);
     const result = buildRefundPreview({
-      booking, records, cause, policy, hasReceivedPayment: Boolean(received)
+      booking, records: splitLedger(records, unappliedIds).applied, cause, policy,
+      hasReceivedPayment: Boolean(received), reviewExplained: unappliedIds.size > 0
     });
     if (!result.ok) return reject(res, result.code);
     return res.json({ success: true, preview: { ...result.preview, policySource: policy?.source ?? null } });

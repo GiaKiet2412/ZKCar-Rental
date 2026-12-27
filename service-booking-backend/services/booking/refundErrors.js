@@ -13,6 +13,7 @@ export const REFUND_ERRORS = {
   cause_mismatch: [409, 'Đơn đã hủy với lý do khác, không thể đổi lý do.'],
   policy_invalid: [409, 'Chính sách hoàn tiền đang cấu hình không hợp lệ, cần nhân viên kiểm tra.'],
   ledger_inconsistent: [409, 'Số liệu thu chi của đơn không khớp, cần nhân viên kiểm tra.'],
+  no_unapplied_payment: [409, 'Đơn này không có khoản tiền nào nằm ngoài đơn cần hoàn.'],
   nothing_to_refund: [409, 'Đơn này không còn khoản tiền thuê nào để hoàn.'],
   invalid_idempotency_key: [400, 'Thiếu hoặc sai mã chống gửi trùng.'],
   invalid_expected_amount: [400, 'Thiếu số tiền hoàn để xác nhận.'],

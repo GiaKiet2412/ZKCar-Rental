@@ -11,7 +11,9 @@ import {
 } from '../controllers/bookingController.js';
 import { getBookingPaymentSummary, collectBookingPayment, getBalanceDue } from '../controllers/bookingPaymentController.js';
 import { getRefundPreview } from '../controllers/refundPreviewController.js';
-import { executeBookingRefund, resolveBookingRefund } from '../controllers/refundExecutionController.js';
+import {
+  executeBookingRefund, executeUnappliedBookingRefund, getUnappliedRefund, resolveBookingRefund
+} from '../controllers/refundExecutionController.js';
 import { getRefundPolicy, updateRefundPolicy } from '../controllers/refundPolicyController.js';
 import { correctBookingStatus, getLifecycleReport } from '../controllers/bookingLifecycleController.js';
 import { protect, checkRole, optionalAuth } from '../middleware/authMiddleware.js';
@@ -19,6 +21,7 @@ import { requireCollectedPayments } from '../middleware/requireCollectedPayments
 import { blockWhenUnderReview } from '../middleware/blockWhenUnderReview.js';
 import { enforceServerQuote } from '../middleware/enforceServerQuote.js';
 import { issueBookingAccessToken, requireBookingAccess } from '../middleware/bookingAccess.js';
+import { customerBookingView } from '../middleware/customerBookingView.js';
 
 const router = express.Router();
 
@@ -34,14 +37,17 @@ router.patch('/:id/complete', protect, checkRole('admin'), blockWhenUnderReview,
 router.get('/:id/payment-summary', protect, checkRole('admin'), getBookingPaymentSummary);
 router.post('/:id/collect-payment', protect, checkRole('admin'), collectBookingPayment);
 router.post('/:id/refund', protect, checkRole('admin'), executeBookingRefund);
+router.get('/:id/unapplied-refund', protect, checkRole('admin'), getUnappliedRefund);
+router.post('/:id/unapplied-refund', protect, checkRole('admin'), executeUnappliedBookingRefund);
 router.patch('/:id/refunds/:recordId', protect, checkRole('admin'), resolveBookingRefund);
 
 // User routes - CHO PHÉP GUEST TẠO BOOKING
-router.get('/my-bookings', protect, myBooking);
+// Route trả đơn cho khách đi qua customerBookingView để không lộ dữ liệu nội bộ.
+router.get('/my-bookings', protect, customerBookingView(), myBooking);
 router.post('/', optionalAuth, enforceServerQuote, issueBookingAccessToken, createBooking);
 router.get('/:id/balance-due', optionalAuth, requireBookingAccess((req) => req.params.id), getBalanceDue);
 router.get('/:id/refund-preview', optionalAuth, requireBookingAccess((req) => req.params.id), getRefundPreview);
-router.get('/:id', optionalAuth, requireBookingAccess((req) => req.params.id), getBookingById);
-router.patch('/:id/cancel', protect, blockWhenUnderReview, cancelBooking);
+router.get('/:id', optionalAuth, requireBookingAccess((req) => req.params.id), customerBookingView({ adminSeesAll: true }), getBookingById);
+router.patch('/:id/cancel', protect, blockWhenUnderReview, customerBookingView({ adminSeesAll: true }), cancelBooking);
 
 export default router;
