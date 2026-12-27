@@ -1,3 +1,5 @@
+import { formatVnpayDate } from './payment/vnpayTime.js';
+
 // Simulated payment gateway for environments where the real VNPay sandbox is unavailable.
 // Enabled only with PAYMENT_PROVIDER=mock. It re-uses the same callback processing as VNPay
 // (ledger, idempotency, coupon redemption), so bookings move through the same states.
@@ -92,8 +94,6 @@ export const buildMockPaymentUrl = ({ clientUrl, bookingId, orderId, amount }) =
   return `${base}/payment/mock?${params.toString()}`;
 };
 
-const toPayDate = (date) => date.toISOString().replace(/[-:T]/g, '').slice(0, 14);
-
 // Builds the callback the real gateway would send. The amount always comes from the stored
 // payment event, never from the request.
 export const buildMockCallback = ({ event, result, now = new Date() }) => {
@@ -108,7 +108,7 @@ export const buildMockCallback = ({ event, result, now = new Date() }) => {
     // Deterministic per order so that a repeated click is idempotent.
     transactionNo: result === 'success' ? `MOCK-${event.orderId}` : undefined,
     bankCode: 'MOCK',
-    payDate: toPayDate(now),
+    payDate: formatVnpayDate(now),
   };
 };
 
