@@ -11,8 +11,16 @@ const HOUR = 60 * 60 * 1000;
 const sum = (rows) => rows.reduce((total, row) => total + row.amount, 0);
 const time = (value) => new Date(value || 0).getTime();
 
-const getBlockReason = ({ booking, cause, now, hasReceivedPayment, policy }) => {
-  if (booking.needsReview) return 'needs_review';
+// Đơn lưu trước khi sửa múi giờ có occurredAt của VNPay sớm hơn thực tế 7 giờ về phía tương lai. Thời điểm trả tiền
+// không thể sau lúc server ghi sổ, nên lấy mốc sớm hơn.
+const paymentTime = ({ occurredAt, createdAt }) => (
+  createdAt ? Math.min(time(occurredAt), time(createdAt)) : time(occurredAt)
+);
+
+const getBlockReason = ({ booking, cause, now, hasReceivedPayment, policy, reviewExplained }) => {
+  // Đơn đã hủy bị gắn cờ chỉ vì có tiền đến thêm: phần đó được tách riêng, khoản hoàn đã chốt vẫn làm tiếp được.
+  const agreedRefund = booking.status === 'cancelled' && booking.cancellation?.cause && reviewExplained;
+  if (booking.needsReview && !agreedRefund) return 'needs_review';
   // Đơn đã hủy qua luồng hoàn tiền: chỉ còn được hoàn lại phần lỗi/hủy lệnh, theo đúng điều khoản đã chốt.
   const { cancellation } = booking;
   if (booking.status === 'cancelled') {
@@ -38,7 +46,7 @@ const isVnd = (amount) => Number.isSafeInteger(amount) && amount > 0;
 
 // Đọc các khoản thu tiền thuê và số còn được hoàn của từng khoản. Trả null nếu sổ không nhất quán: dòng hoàn
 // không trỏ đúng khoản thu, khác thành phần, hoàn quá khoản gốc, hoặc số tiền không hợp lệ.
-const readRentalLedger = (records) => {
+export const readRentalLedger = (records) => {
   const payments = records.filter((record) => record.component === 'rental'
     && record.type === 'payment' && record.status === 'completed');
   if (!payments.every((payment) => isVnd(payment.amount))) return null;
@@ -62,6 +70,25 @@ const readRentalLedger = (records) => {
   return { sources: [...sources.values()], collected: sum(payments), refunded };
 };
 
+// Chia số tiền cần hoàn vào các khoản thu, khoản mới nhất trước. left > 0: các khoản thu không đủ để hoàn.
+export const allocateNewestFirst = (sources, total) => {
+  let left = total;
+  const allocations = [];
+  const ordered = [...sources].sort(({ payment: a }, { payment: b }) => paymentTime(b) - paymentTime(a)
+    || time(b.createdAt) - time(a.createdAt)
+    || String(b._id).localeCompare(String(a._id)));
+  for (const { payment, refundable } of ordered) {
+    const amount = Math.min(left, refundable);
+    if (amount <= 0) continue;
+    left -= amount;
+    allocations.push({
+      recordId: String(payment._id), method: payment.method, paidAt: payment.occurredAt,
+      paidAmount: payment.amount, refundAmount: amount
+    });
+  }
+  return { allocations, left };
+};
+
 // Miễn phí trong những giờ đầu kể từ lúc thanh toán. paidAt do server ghi khi chốt thanh toán.
 const isWithinGrace = ({ booking, payments, now, graceHours }) => {
   const paidAt = booking.paidAt
@@ -82,12 +109,13 @@ const getFee = ({ booking, payments, cause, now, policy }) => {
   return { feePercent: tier.feePercent, minHoursBefore: tier.minHoursBefore };
 };
 
+// records: chỉ phần tiền đã áp dụng vào đơn (xem unappliedMoney).
 // policy: chính sách đã validate (bản lưu trên đơn hoặc bản hiện hành); không cần khi đơn đã hủy.
 export const buildRefundPreview = ({
-  booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false, policy
+  booking, records, cause = 'customer', now = new Date(), hasReceivedPayment = false, policy, reviewExplained = false
 }) => {
   if (!REFUND_CAUSES.includes(cause)) return { ok: false, code: 'invalid_cause' };
-  const blocked = getBlockReason({ booking, cause, now, hasReceivedPayment, policy });
+  const blocked = getBlockReason({ booking, cause, now, hasReceivedPayment, policy, reviewExplained });
   if (blocked) return { ok: false, code: blocked };
 
   const ledger = readRentalLedger(records);
@@ -109,22 +137,7 @@ export const buildRefundPreview = ({
   const refundAmount = Math.max(refundTotal - rentalRefunded, 0);
   if (cancelled && refundAmount === 0) return { ok: false, code: 'nothing_to_refund' };
 
-  // Khoản thu mới nhất đứng trước.
-  const sources = ledger.sources.sort(({ payment: a }, { payment: b }) => time(b.occurredAt) - time(a.occurredAt)
-    || time(b.createdAt) - time(a.createdAt)
-    || String(b._id).localeCompare(String(a._id)));
-
-  let left = refundAmount;
-  const allocations = [];
-  for (const { payment, refundable } of sources) {
-    const amount = Math.min(left, refundable);
-    if (amount <= 0) continue;
-    left -= amount;
-    allocations.push({
-      recordId: String(payment._id), method: payment.method, paidAt: payment.occurredAt,
-      paidAmount: payment.amount, refundAmount: amount
-    });
-  }
+  const { allocations, left } = allocateNewestFirst(ledger.sources, refundAmount);
   // Không đưa ra con số mà các khoản thu không đủ để hoàn.
   if (left !== 0) return { ok: false, code: 'ledger_inconsistent' };
 

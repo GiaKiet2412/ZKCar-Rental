@@ -7,6 +7,7 @@ import { runCouponTransaction, redeemCouponForBooking } from './couponReservatio
 import { findConflictingPaidBooking } from './booking/vehicleAvailability.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
 import { getRefundPolicySnapshot } from './booking/refundPolicyStore.js';
+import { parseVnpayDate } from './payment/vnpayTime.js';
 import {
   inferAllocationFromAmount, validateAllocation, recordOnlinePayment,
   getEventAllocation, summarizeLedger, isLedgerComplete
@@ -158,10 +159,7 @@ export const processVnpayCallback = async ({
     { _id: event._id, status: { $nin: ['settled', 'reconciliation_required'] } },
     { $set: {
       responseCode, transactionNo, bankCode, status: 'received',
-      providerPaidAt: payDate ? new Date(
-        payDate.slice(0, 4) + '-' + payDate.slice(4, 6) + '-' + payDate.slice(6, 8) +
-        'T' + payDate.slice(8, 10) + ':' + payDate.slice(10, 12) + ':' + payDate.slice(12, 14) + 'Z'
-      ) : new Date()
+      providerPaidAt: parseVnpayDate(payDate) || new Date()
     } }
   );
 
@@ -258,7 +256,8 @@ export const processVnpayCallback = async ({
     current.paidAt = new Date();
     // Đơn chưa từng thu tiền nên sổ thu chi của nó đầy đủ kể từ lần chốt này.
     current.ledgerVersion = 1;
-    current.refundPolicySnapshot = refundPolicy;
+    // Chỉ lưu một lần: điều khoản của đơn không đổi theo các khoản thanh toán sau.
+    if (!current.refundPolicySnapshot) current.refundPolicySnapshot = refundPolicy;
     await current.save({ session });
     await redeemCouponForBooking({ bookingId, session });
 

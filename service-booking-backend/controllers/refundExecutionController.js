@@ -1,4 +1,4 @@
-import { executeRefund, resolveRefund } from '../services/booking/refundExecution.js';
+import { executeRefund, executeUnappliedRefund, previewUnappliedRefund, resolveRefund } from '../services/booking/refundExecution.js';
 import { RefundError } from '../services/booking/refundErrors.js';
 
 // Route đã giới hạn cho admin.
@@ -22,6 +22,31 @@ export const executeBookingRefund = async (req, res) => {
     const { cause, reason, expectedRefundAmount, idempotencyKey } = req.body || {};
     const result = await executeRefund({
       bookingId: req.params.id, actorId: req.user._id, cause, reason, expectedRefundAmount, idempotencyKey
+    });
+    return res.status(result.alreadyExecuted ? 200 : 201).json({
+      success: true,
+      alreadyExecuted: result.alreadyExecuted,
+      booking: bookingView(result.booking),
+      refunds: result.refunds
+    });
+  } catch (error) {
+    return sendError(res, error, 'Lỗi khi hoàn tiền');
+  }
+};
+
+export const getUnappliedRefund = async (req, res) => {
+  try {
+    return res.json({ success: true, preview: await previewUnappliedRefund(req.params.id) });
+  } catch (error) {
+    return sendError(res, error, 'Lỗi khi tính khoản tiền cần hoàn');
+  }
+};
+
+export const executeUnappliedBookingRefund = async (req, res) => {
+  try {
+    const { reason, expectedRefundAmount, idempotencyKey } = req.body || {};
+    const result = await executeUnappliedRefund({
+      bookingId: req.params.id, actorId: req.user._id, reason, expectedRefundAmount, idempotencyKey
     });
     return res.status(result.alreadyExecuted ? 200 : 201).json({
       success: true,

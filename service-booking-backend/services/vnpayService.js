@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import querystring from 'qs';
-import moment from 'moment';
 import config from '../config.js';
+import { formatVnpayDate } from './payment/vnpayTime.js';
 
 class VNPayService {
   constructor() {
@@ -22,7 +22,7 @@ class VNPayService {
   createPaymentUrl(req, orderId, amount, orderInfo, bankCode = '') {
     try {
       const date = new Date();
-      const createDate = moment(date).format('YYYYMMDDHHmmss');
+      const createDate = formatVnpayDate(date);
       
       const ipAddr = req.headers['x-forwarded-for'] || 
                      req.connection.remoteAddress || 
@@ -175,8 +175,8 @@ class VNPayService {
   createRefundRequest(orderId, amount, transactionNo, transDate, createBy) {
     try {
       const date = new Date();
-      const createDate = moment(date).format('YYYYMMDDHHmmss');
-      const requestId = moment(date).format('HHmmss');
+      const createDate = formatVnpayDate(date);
+      const requestId = createDate.slice(8);
 
       let vnp_Params = {
         vnp_Version: '2.1.0',

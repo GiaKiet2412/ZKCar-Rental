@@ -1,6 +1,7 @@
 import express from 'express';
 import { sendTrackingCode, verifyTrackingCode, getGuestBookingDetail,} from '../controllers/guestBookingController.js';
 import rateLimit from 'express-rate-limit';
+import { customerBookingView } from '../middleware/customerBookingView.js';
 
 const router = express.Router();
 
@@ -37,7 +38,7 @@ const detailLimiter = rateLimit({
 });
 
 router.post('/request-tracking', otpLimiter, sendTrackingCode);
-router.post('/verify-tracking', verifyLimiter, verifyTrackingCode);
-router.get('/:bookingId', detailLimiter, getGuestBookingDetail);
+router.post('/verify-tracking', verifyLimiter, customerBookingView(), verifyTrackingCode);
+router.get('/:bookingId', detailLimiter, customerBookingView(), getGuestBookingDetail);
 
 export default router;

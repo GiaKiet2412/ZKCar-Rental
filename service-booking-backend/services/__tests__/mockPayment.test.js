@@ -90,7 +90,7 @@ test('a successful callback uses the stored amount and a deterministic transacti
   assert.equal(a.bookingId, event.booking);
   assert.equal(a.orderId, event.orderId);
   assert.equal(a.bankCode, 'MOCK');
-  assert.equal(a.payDate, '20261212051459');
+  assert.equal(a.payDate, '20261212121459');
   assert.equal(a.transactionNo, `MOCK-${event.orderId}`);
   assert.equal(a.transactionNo, b.transactionNo);
 });

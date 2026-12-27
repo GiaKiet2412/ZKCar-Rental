@@ -17,11 +17,10 @@ export const getBookingRefundPolicy = (booking) => {
   return checked.ok ? { source: 'booking', ...checked.policy } : null;
 };
 
-// Bản lưu vào đơn khi thanh toán. Chính sách đang lưu bị hỏng thì không lưu gì, không chặn việc chốt thanh toán.
+// Bản lưu vào đơn khi thanh toán. Chính sách đang lưu bị hỏng thì lưu giá trị khởi tạo, không chặn việc chốt thanh toán.
 export const getRefundPolicySnapshot = async () => {
   const active = await getActiveRefundPolicy();
-  if (!active) return undefined;
-  const { source, updatedAt, ...policy } = active;
+  const { source, updatedAt, ...policy } = active || DEFAULT_REFUND_POLICY;
   return policy;
 };
 
