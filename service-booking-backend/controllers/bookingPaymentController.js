@@ -24,7 +24,9 @@ export const getBookingPaymentSummary = async (req, res) => {
     const records = await BookingPaymentRecord.find({ booking: booking._id })
       .sort({ createdAt: 1 })
       .populate('recordedBy', 'name')
-      .select('component type amount method status occurredAt reason recordedBy parentRecord')
+      .populate('parentRecord', 'amount method occurredAt status')
+      .populate('resolvedBy', 'name')
+      .select('component type amount method status occurredAt reason recordedBy parentRecord resolvedBy resolvedAt resolutionNote createdAt')
       .lean();
     return res.json({ success: true, ...summary, records });
   } catch (error) {

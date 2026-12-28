@@ -75,7 +75,9 @@ test('refund data and safety fixes (MongoDB Replica Set)', { skip: !uri }, async
   });
   const unapplied = (b, amount, key = nextKey(), headers) => request('POST', `/${b._id}/unapplied-refund`,
     { reason: 'tiền đến muộn', expectedRefundAmount: amount, idempotencyKey: key }, headers);
-  const resolve = (b, row, status) => request('PATCH', `/${b._id}/refunds/${row._id}`, { status });
+  const resolve = (b, row, status) => request('PATCH', `/${b._id}/refunds/${row._id}`, {
+    status, ...(status === 'completed' ? { note: 'Đã chuyển khoản REF-TEST' } : {})
+  });
   const reload = (b) => Booking.findById(b._id).lean();
   const rows = (b, type = 'refund') => BookingPaymentRecord.find({ booking: b._id, type }).sort({ createdAt: 1 }).lean();
 
@@ -169,6 +171,7 @@ test('refund data and safety fixes (MongoDB Replica Set)', { skip: !uri }, async
     const [agreed, late] = await rows(b);
     assert.deepEqual([agreed.amount, late.amount, late.status], [500000, 1500000, 'pending']);
     assert.notEqual(String(agreed.parentRecord), String(late.parentRecord));
+    assert.equal((await request('PATCH', `/${b._id}/refunds/${late._id}`, { status: 'completed' })).body.code, 'resolution_note_required');
     assert.equal(await BookingPaymentRecord.countDocuments({ booking: b._id, component: 'deposit', type: { $ne: 'payment' } }), 0);
 
     // Lệnh hoàn theo chính sách bị lỗi vẫn tạo lại được, đúng số đã chốt, dù đơn đang needsReview.

@@ -22,6 +22,7 @@ export const REFUND_ERRORS = {
   amount_changed: [409, 'Số tiền hoàn đã thay đổi, hãy xem trước lại rồi thử lại.'],
   invalid_refund_status: [400, 'Kết quả hoàn tiền phải là completed, failed hoặc cancelled.'],
   invalid_note: [400, 'Ghi chú tối đa 500 ký tự.'],
+  resolution_note_required: [400, 'Cần ghi chú hoặc mã giao dịch chuyển tiền trước khi xác nhận đã hoàn.'],
   refund_not_found: [404, 'Không tìm thấy lệnh hoàn tiền của đơn này.'],
   refund_already_resolved: [409, 'Lệnh hoàn này đã được xử lý trước đó.']
 };

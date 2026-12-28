@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FaMoneyBillWave } from "react-icons/fa";
 import API from "../../api/axios";
+import AdminRefundPanel from "./AdminRefundPanel";
 
 const formatCurrency = (amount) =>
   new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(amount || 0);
@@ -183,6 +184,7 @@ const BookingPaymentPanel = ({ booking, summary, loadError, onCollected }) => {
           {booking.needsReview ? " vì đang ở trạng thái \"Cần xử lý\"." : " ở trạng thái hiện tại."}
         </p>
       )}
+      <AdminRefundPanel booking={booking} records={records} onChanged={onCollected} />
     </div>
   );
 };

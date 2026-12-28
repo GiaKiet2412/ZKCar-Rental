@@ -210,6 +210,10 @@ export const resolveRefund = async ({ bookingId, recordId, actorId, status, note
   }
   if (!mongoose.isValidObjectId(bookingId) || !mongoose.isValidObjectId(recordId)) throw new RefundError('refund_not_found');
 
+  if (status === 'completed' && !(typeof note === 'string' && note.trim())) {
+    throw new RefundError('resolution_note_required');
+  }
+
   return runCouponTransaction(async (session) => {
     const booking = await Booking.findById(bookingId).session(session);
     const record = await BookingPaymentRecord.findOne({ _id: recordId, booking: bookingId, type: 'refund' }).session(session);
