@@ -216,6 +216,9 @@ export const resolveRefund = async ({ bookingId, recordId, actorId, status, note
     if (!booking || !record) throw new RefundError('refund_not_found');
     if (record.status === status) return { alreadyResolved: true, booking, refund: record };
     if (record.status !== 'pending') throw new RefundError('refund_already_resolved');
+    if (status === 'completed' && !(typeof note === 'string' && note.trim())) {
+      throw new RefundError('resolution_note_required');
+    }
 
     const now = new Date();
     record.status = status;

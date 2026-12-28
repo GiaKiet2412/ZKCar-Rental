@@ -9,7 +9,7 @@ import {
   completeBooking,
   myBooking
 } from '../controllers/bookingController.js';
-import { getBookingPaymentSummary, collectBookingPayment, getBalanceDue } from '../controllers/bookingPaymentController.js';
+import { getBookingPaymentSummary, collectBookingPayment, getBalanceDue, getAdminRefunds } from '../controllers/bookingPaymentController.js';
 import { getRefundPreview } from '../controllers/refundPreviewController.js';
 import {
   executeBookingRefund, executeUnappliedBookingRefund, getUnappliedRefund, resolveBookingRefund
@@ -28,6 +28,7 @@ const router = express.Router();
 // Admin routes - PHẢI ĐẶT TRƯỚC các route có :id
 router.get('/admin/all', protect, checkRole('admin'), getAllBookings);
 router.get('/admin/statistics', protect, checkRole('admin'), getBookingStatistics);
+router.get('/admin/refunds', protect, checkRole('admin'), getAdminRefunds);
 router.get('/admin/refund-policy', protect, checkRole('admin'), getRefundPolicy);
 router.put('/admin/refund-policy', protect, checkRole('admin'), updateRefundPolicy);
 router.get('/admin/lifecycle-report', protect, checkRole('admin'), getLifecycleReport);

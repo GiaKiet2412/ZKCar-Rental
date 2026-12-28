@@ -67,7 +67,9 @@ test('refund execution (MongoDB Replica Set)', { skip: !uri }, async (t) => {
     cause: 'customer', reason: 'khách yêu cầu hủy', expectedRefundAmount, idempotencyKey: nextKey(), ...extra
   });
   const refund = (b, payload, headers) => request('POST', `/${b._id}/refund`, payload, headers);
-  const resolve = (b, row, status, headers) => request('PATCH', `/${b._id}/refunds/${row._id}`, { status }, headers);
+  const resolve = (b, row, status, headers) => request('PATCH', `/${b._id}/refunds/${row._id}`, {
+    status, ...(status === 'completed' ? { note: 'Đã chuyển khoản REF-TEST' } : {})
+  }, headers);
   const reload = (b) => Booking.findById(b._id).lean();
   const refundRows = (b) => BookingPaymentRecord.find({ booking: b._id, type: 'refund' }).sort({ createdAt: 1, amount: -1 }).lean();
   const money = (rows) => rows.map((row) => [row.amount, row.method, row.status]);

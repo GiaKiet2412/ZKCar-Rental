@@ -70,12 +70,15 @@ test('refund data and safety fixes (MongoDB Replica Set)', { skip: !uri }, async
   const request = (method, path, body, headers) => call(method, `/bookings${path}`, body, headers);
   let keys = 0;
   const nextKey = () => `safety-key-${++keys}`;
+  const listRefunds = (status = 'all', headers = admin.auth) => request('GET', `/admin/refunds?status=${status}`, undefined, headers);
   const refundBody = (expectedRefundAmount, extra = {}) => ({
     cause: 'customer', reason: 'ghi chú nội bộ của admin', expectedRefundAmount, idempotencyKey: nextKey(), ...extra
   });
   const unapplied = (b, amount, key = nextKey(), headers) => request('POST', `/${b._id}/unapplied-refund`,
     { reason: 'tiền đến muộn', expectedRefundAmount: amount, idempotencyKey: key }, headers);
-  const resolve = (b, row, status) => request('PATCH', `/${b._id}/refunds/${row._id}`, { status });
+  const resolve = (b, row, status) => request('PATCH', `/${b._id}/refunds/${row._id}`, {
+    status, ...(status === 'completed' ? { note: 'Đã chuyển khoản REF-TEST' } : {})
+  });
   const reload = (b) => Booking.findById(b._id).lean();
   const rows = (b, type = 'refund') => BookingPaymentRecord.find({ booking: b._id, type }).sort({ createdAt: 1 }).lean();
 
@@ -96,6 +99,18 @@ test('refund data and safety fixes (MongoDB Replica Set)', { skip: !uri }, async
       ? callback : { ...callback, transactionNo: `9${event.orderId}`, bankCode: 'NCB' });
   };
   const pay = async (b, rental, options) => settle(await register(b, rental, options), options);
+
+  await t.test('admin refund queue is role-protected, filterable and paginated', async () => {
+    const b = await makeBooking();
+    await pay(b, 2000000, { mock: true });
+    await request('POST', `/${b._id}/refund`, refundBody(2000000));
+    const all = await listRefunds();
+    assert.equal(all.status, 200);
+    assert.ok(all.body.refunds.some((row) => String(row.booking?._id) === String(b._id)));
+    assert.equal((await listRefunds('pending')).body.total, 0);
+    assert.equal((await request('GET', '/admin/refunds?status=unknown')).status, 400);
+    assert.equal((await listRefunds('all', owner.auth)).status, 403);
+  });
 
   await t.test('VNPay payDate is read as GMT+7 and refunds go newest first', async () => {
     const b = await makeBooking();
@@ -169,6 +184,7 @@ test('refund data and safety fixes (MongoDB Replica Set)', { skip: !uri }, async
     const [agreed, late] = await rows(b);
     assert.deepEqual([agreed.amount, late.amount, late.status], [500000, 1500000, 'pending']);
     assert.notEqual(String(agreed.parentRecord), String(late.parentRecord));
+    assert.equal((await request('PATCH', `/${b._id}/refunds/${late._id}`, { status: 'completed' })).body.code, 'resolution_note_required');
     assert.equal(await BookingPaymentRecord.countDocuments({ booking: b._id, component: 'deposit', type: { $ne: 'payment' } }), 0);
 
     // Lệnh hoàn theo chính sách bị lỗi vẫn tạo lại được, đúng số đã chốt, dù đơn đang needsReview.
