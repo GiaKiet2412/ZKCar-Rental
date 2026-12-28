@@ -70,7 +70,7 @@ test('refund data and safety fixes (MongoDB Replica Set)', { skip: !uri }, async
   const request = (method, path, body, headers) => call(method, `/bookings${path}`, body, headers);
   let keys = 0;
   const nextKey = () => `safety-key-${++keys}`;
-  const listRefunds = (status = 'all') => request('GET', `/admin/refunds?status=${status}`);
+  const listRefunds = (status = 'all', headers = admin.auth) => request('GET', `/admin/refunds?status=${status}`, undefined, headers);
   const refundBody = (expectedRefundAmount, extra = {}) => ({
     cause: 'customer', reason: 'ghi chú nội bộ của admin', expectedRefundAmount, idempotencyKey: nextKey(), ...extra
   });
