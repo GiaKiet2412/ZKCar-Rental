@@ -170,3 +170,44 @@ test('the refund queue loads again when a refund changes', async () => {
   rerender(<AdminRefundQueue onViewBooking={() => {}} refreshKey={1} />);
   await waitFor(() => expect(API.get).toHaveBeenCalledTimes(2));
 });
+
+// Trọn luồng hoàn khoản chưa áp dụng của một đơn chưa có sổ đầy đủ, đi từ màn hình thu chi của đơn.
+test.each([
+  ['pending', /^Đã tạo lệnh hoàn 500\.000\s₫, đang chờ chuyển tiền\.$/],
+  ['completed', /^Đã hoàn 500\.000\s₫ qua cổng giả lập\.$/]
+])('creates an unapplied refund without a complete ledger: %s response', async (status, expectedMessage) => {
+  const onCollected = jest.fn();
+  render(<BookingPaymentPanel booking={{ _id: 'b1', status: 'pending', paymentStatus: 'pending', needsReview: true }}
+    summary={{ ledgerComplete: false, records: [] }} onCollected={onCollected} />);
+  API.get.mockResolvedValue({ data: { preview: {
+    ...unapplied,
+    allocations: [{ recordId: 'p1', method: 'vnpay', paidAt: '2026-12-01T00:00:00Z', paidAmount: 500000, refundAmount: 500000 }]
+  } } });
+  API.post.mockResolvedValue({ data: { success: true, alreadyExecuted: false, refunds: [{ _id: 'r1', status }] } });
+
+  click('Xem trước khoản tiền cần hoàn');
+  expect(await screen.findByText('Hoàn vào khoản thu gốc')).toBeInTheDocument();
+  expect(API.get).toHaveBeenCalledTimes(1);
+  expect(API.get).toHaveBeenCalledWith('api/bookings/b1/unapplied-refund');
+
+  // Chưa nhập lý do thì chưa gửi được.
+  expect(screen.getByRole('button', { name: 'Tạo lệnh hoàn' })).toBeDisabled();
+  fireEvent.change(screen.getByPlaceholderText(/Nhập lý do/), { target: { value: '  khách trả trùng  ' } });
+  click('Tạo lệnh hoàn');
+  expect(API.post).not.toHaveBeenCalled();
+  click('Xác nhận: Tạo lệnh hoàn');
+
+  await waitFor(() => expect(onCollected).toHaveBeenCalledTimes(1));
+  expect(API.post).toHaveBeenCalledTimes(1);
+  const [endpoint, payload] = API.post.mock.calls[0];
+  expect(endpoint).toBe('api/bookings/b1/unapplied-refund');
+  // Chỉ đúng ba trường này: không gửi cause (hoàn khoản chưa áp dụng không hủy đơn).
+  expect(payload).toEqual({
+    reason: 'khách trả trùng',
+    expectedRefundAmount: 500000,
+    // Cùng định dạng mà server chấp nhận.
+    idempotencyKey: expect.stringMatching(/^[A-Za-z0-9_-]{8,100}$/)
+  });
+  expect(onCollected).toHaveBeenCalledWith({ refund: true, type: 'success', message: expect.stringMatching(expectedMessage) });
+  expect(screen.queryByText('Số tiền thuê sẽ hoàn')).not.toBeInTheDocument();
+});
