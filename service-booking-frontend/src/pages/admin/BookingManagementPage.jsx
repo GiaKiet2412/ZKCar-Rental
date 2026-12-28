@@ -25,6 +25,7 @@ const BookingManagementPage = () => {
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [showStatistics, setShowStatistics] = useState(false);
   const [showRefundQueue, setShowRefundQueue] = useState(false);
+  const [refundVersion, setRefundVersion] = useState(0);
   const [toast, setToast] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -196,7 +197,7 @@ const BookingManagementPage = () => {
     });
   };
 
-  // Sau khi ghi nhận thu tiền: làm mới danh sách và đơn đang mở trong cửa sổ chi tiết.
+  // Sau khi ghi nhận thu tiền hoặc xử lý hoàn tiền: làm mới danh sách và đơn đang mở trong cửa sổ chi tiết.
   const handleCollected = async (bookingId, options = {}) => {
     await loadBookings();
     try {
@@ -205,7 +206,10 @@ const BookingManagementPage = () => {
     } catch (error) {
       // Danh sách đã được làm mới; cửa sổ chi tiết sẽ cập nhật ở lần mở sau.
     }
-    if (!options.silent) {
+    if (options.refund) {
+      setRefundVersion((value) => value + 1);
+      setToast({ message: options.message, type: options.type });
+    } else if (!options.silent) {
       setToast({ message: "Đã ghi nhận thu tiền", type: "success" });
     } else {
       setToast({ message: "Số tiền còn thiếu đã thay đổi, đã tải lại đơn", type: "error" });
@@ -330,7 +334,7 @@ const BookingManagementPage = () => {
           </div>
         </div>
 
-        {showRefundQueue && <div className="mb-6"><AdminRefundQueue onViewBooking={handleViewDetail} /></div>}
+        {showRefundQueue && <div className="mb-6"><AdminRefundQueue onViewBooking={handleViewDetail} refreshKey={refundVersion} /></div>}
 
         {showStatistics && (
           <div className="mb-6 animate-fadeIn">

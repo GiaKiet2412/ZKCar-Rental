@@ -6,7 +6,7 @@ const date = (value) => value ? new Date(value).toLocaleString("vi-VN") : "—";
 const labels = { pending: "Chờ hoàn", completed: "Đã hoàn", failed: "Thất bại", cancelled: "Đã hủy" };
 const methods = { vnpay: "VNPay", transfer: "Chuyển khoản", cash: "Tiền mặt" };
 
-const AdminRefundQueue = ({ onViewBooking }) => {
+const AdminRefundQueue = ({ onViewBooking, refreshKey }) => {
   const [status, setStatus] = useState("pending");
   const [page, setPage] = useState(1);
   const [data, setData] = useState({ refunds: [], total: 0, totalPages: 0 });
@@ -29,7 +29,7 @@ const AdminRefundQueue = ({ onViewBooking }) => {
     };
     load();
     return () => { active = false; };
-  }, [status, page]);
+  }, [status, page, refreshKey]);
 
   return (
     <section className="rounded-lg bg-white p-4 shadow-md space-y-4">

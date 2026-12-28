@@ -30,7 +30,8 @@ const BookingPaymentPanel = ({ booking, summary, loadError, onCollected }) => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  if (loadError) {
+  // Tải lại thất bại nhưng còn số liệu cũ: giữ nguyên màn hình, để không mất form hoàn tiền đang dở.
+  if (loadError && !summary) {
     return <p className="text-sm text-red-600">Không tải được sổ thu chi của đơn này.</p>;
   }
   if (!summary) return <p className="text-sm text-gray-500">Đang tải sổ thu chi...</p>;
@@ -38,8 +39,11 @@ const BookingPaymentPanel = ({ booking, summary, loadError, onCollected }) => {
     return (
       <div className="space-y-3">
         <p className="text-sm text-gray-600">
-          Đơn này được thanh toán trước khi có sổ thu chi nên không có chi tiết thu chi. Việc giao xe vẫn xử lý như trước.
+          {booking.paymentStatus === "paid" || booking.paidAt
+            ? "Đơn này được thanh toán trước khi có sổ thu chi nên không có chi tiết thu chi. Việc giao xe vẫn xử lý như trước."
+            : "Đơn này chưa có khoản thanh toán nào được áp dụng nên không có chi tiết thu chi."}
         </p>
+        {loadError && <p className="text-sm text-red-600">Không tải lại được sổ thu chi, số liệu có thể đã cũ.</p>}
         <AdminRefundPanel booking={booking} records={summary.records || []} ledgerComplete={summary.ledgerComplete} onChanged={onCollected} />
       </div>
     );
@@ -80,6 +84,7 @@ const BookingPaymentPanel = ({ booking, summary, loadError, onCollected }) => {
 
   return (
     <div className="space-y-4">
+      {loadError && <p className="text-sm text-red-600">Không tải lại được sổ thu chi, số liệu có thể đã cũ.</p>}
       <div className="grid grid-cols-2 gap-4">
         <div className="bg-gray-50 rounded-lg p-3 space-y-1 text-sm">
           <p className="font-semibold">Tiền thuê</p>
