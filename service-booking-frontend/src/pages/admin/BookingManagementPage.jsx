@@ -7,6 +7,7 @@ import BookingStatisticsCard from "../../components/admin/BookingStatisticsCard"
 import ToastNotification from "../../components/common/ToastNotification";
 import ConfirmDialog from "../../components/common/ConfirmDialog";
 import API from "../../api/axios";
+import AdminRefundQueue from "../../components/admin/AdminRefundQueue";
 
 const BookingManagementPage = () => {
   const {
@@ -23,6 +24,7 @@ const BookingManagementPage = () => {
   const [selectedBooking, setSelectedBooking] = useState(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [showStatistics, setShowStatistics] = useState(false);
+  const [showRefundQueue, setShowRefundQueue] = useState(false);
   const [toast, setToast] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -300,6 +302,12 @@ const BookingManagementPage = () => {
             </button>
             
             <button
+              onClick={() => setShowRefundQueue((value) => !value)}
+              className={`px-4 py-2 rounded-lg font-semibold transition-all flex items-center gap-2 ${showRefundQueue ? 'bg-gray-500 text-white' : 'bg-amber-600 hover:bg-amber-700 text-white'}`}
+            >
+              {showRefundQueue ? "Ẩn hoàn tiền" : "Quản lý hoàn tiền"}
+            </button>
+            <button
               onClick={() => setShowStatistics(!showStatistics)}
               className={`px-6 py-3 rounded-lg font-semibold transition-all flex items-center gap-2 shadow-md hover:shadow-lg ${
                 showStatistics 
@@ -321,6 +329,8 @@ const BookingManagementPage = () => {
             </button>
           </div>
         </div>
+
+        {showRefundQueue && <div className="mb-6"><AdminRefundQueue onViewBooking={handleViewDetail} /></div>}
 
         {showStatistics && (
           <div className="mb-6 animate-fadeIn">

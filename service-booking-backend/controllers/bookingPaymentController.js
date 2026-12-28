@@ -77,3 +77,44 @@ export const collectBookingPayment = async (req, res) => {
     return res.status(500).json({ success: false, message: 'Lỗi khi ghi nhận thu tiền' });
   }
 };
+
+
+// Admin: danh sách lệnh hoàn trên toàn hệ thống, hỗ trợ lọc trạng thái và phân trang.
+export const getAdminRefunds = async (req, res) => {
+  try {
+    const allowedStatuses = ['pending', 'completed', 'failed', 'cancelled'];
+    const status = req.query.status;
+    const filter = { type: 'refund' };
+    if (status && status !== 'all') {
+      if (!allowedStatuses.includes(status)) {
+        return res.status(400).json({ success: false, message: 'Trạng thái hoàn tiền không hợp lệ' });
+      }
+      filter.status = status;
+    }
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const [refunds, total] = await Promise.all([
+      BookingPaymentRecord.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate({
+          path: 'booking',
+          select: 'status paymentStatus customerInfo guestInfo pickupDate returnDate vehicle cancellation needsReview reviewReason',
+          populate: { path: 'vehicle', select: 'name' }
+        })
+        .populate('parentRecord', 'amount method occurredAt')
+        .populate('recordedBy', 'name')
+        .populate('resolvedBy', 'name')
+        .lean(),
+      BookingPaymentRecord.countDocuments(filter)
+    ]);
+    return res.json({
+      success: true, refunds, total, currentPage: page,
+      totalPages: Math.ceil(total / limit), limit
+    });
+  } catch (error) {
+    console.error('Error listing admin refunds:', error);
+    return res.status(500).json({ success: false, message: 'Lỗi khi tải danh sách hoàn tiền' });
+  }
+};
