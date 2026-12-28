@@ -3,6 +3,7 @@ import vnpayService from '../services/vnpayService.js';
 import { registerVnpayOrder, processVnpayCallback, ipnErrorResponse } from '../services/vnpayCallbackService.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
 import { computePaymentAllocation, getBalanceBlockReason, planBalancePayment } from '../services/payment/bookingLedger.js';
+import { findUnappliedEventIds } from '../services/booking/unappliedMoney.js';
 import { getOrderPurpose, purposeQuery } from '../services/payment/orderPurpose.js';
 import { isMockPaymentEnabled, buildMockPaymentUrl } from '../services/mockPayment.js';
 
@@ -23,7 +24,7 @@ const createBalancePaymentUrl = async (req, res, booking) => {
   if (blocked) return reject(blocked);
 
   const records = await BookingPaymentRecord.find({ booking: booking._id }).lean();
-  const plan = planBalancePayment(booking, records);
+  const plan = planBalancePayment(booking, records, await findUnappliedEventIds(booking._id));
   if (!plan.ok) return reject(plan.code);
   if (amount !== undefined && amount !== null && Number(amount) !== plan.amount) {
     return res.status(400).json({ success: false, message: 'Số tiền thanh toán không khớp với phần còn lại của đơn' });

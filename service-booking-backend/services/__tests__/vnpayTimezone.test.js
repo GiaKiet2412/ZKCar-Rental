@@ -64,6 +64,7 @@ test('Full, Hold and Balance checkout all send the Vietnam time', async (t) => {
   const confirmed = { ...pending, status: 'confirmed', paymentStatus: 'paid', ledgerVersion: 1 };
   let booking;
   t.mock.method(Booking, 'findById', async () => booking);
+  t.mock.method(ProviderPaymentEvent, 'find', () => ({ select() { return this; }, session() { return this; }, lean: async () => [] }));
   t.mock.method(BookingPaymentRecord, 'find', () => ({
     lean: async () => [{ component: 'rental', type: 'payment', status: 'completed', amount: 500000 }]
   }));

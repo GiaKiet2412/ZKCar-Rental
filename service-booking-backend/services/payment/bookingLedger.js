@@ -1,4 +1,5 @@
 import BookingPaymentRecord, { LEDGER_COMPONENTS } from '../../models/BookingPaymentRecord.js';
+import { findUnappliedEventIds, splitLedger } from '../booking/unappliedMoney.js';
 
 // Cách chia tiền của một lệnh thanh toán online lúc đặt xe. Chỉ có hai cách thanh toán:
 //  - hold: chỉ trả phí giữ chỗ (tính vào tiền thuê); phần thuê còn lại trả khi nhận xe.
@@ -76,9 +77,13 @@ const sumOf = (records, component, type) => records
   .filter((record) => record.status === 'completed' && record.component === component && record.type === type)
   .reduce((total, record) => total + record.amount, 0);
 
-// Số liệu tách riêng từng khoản. "Còn phải thu" không tăng lên khi có hoàn tiền; tiền thế chấp đang giữ =
-// đã thu - đã hoàn - đã khấu trừ.
-export const summarizeLedger = ({ finalAmount = 0, depositAmount = 0 }, records = []) => {
+// Số liệu tách riêng từng khoản. collected / refunded / held là tiền thực có trong sổ, kể cả tiền chưa áp dụng.
+// "Còn phải thu" chỉ trừ tiền đã áp dụng vào đơn: khoản trả trùng / đến muộn (và dòng hoàn của nó) không được tính.
+// Hoàn tiền của khoản đã áp dụng không làm "còn phải thu" tăng lại.
+// Tiền thế chấp đang giữ = đã thu - đã hoàn - đã khấu trừ.
+// unappliedEventIds: kết quả findUnappliedEventIds; bắt buộc truyền khi dùng "outstanding" của một đơn thật.
+export const summarizeLedger = ({ finalAmount = 0, depositAmount = 0 }, records = [], unappliedEventIds = new Set()) => {
+  const { applied } = splitLedger(records, unappliedEventIds);
   const rentalCollected = sumOf(records, 'rental', 'payment');
   const depositCollected = sumOf(records, 'deposit', 'payment');
   const depositRefunded = sumOf(records, 'deposit', 'refund');
@@ -88,7 +93,7 @@ export const summarizeLedger = ({ finalAmount = 0, depositAmount = 0 }, records 
       due: finalAmount,
       collected: rentalCollected,
       refunded: sumOf(records, 'rental', 'refund'),
-      outstanding: Math.max(finalAmount - rentalCollected, 0)
+      outstanding: Math.max(finalAmount - sumOf(applied, 'rental', 'payment'), 0)
     },
     deposit: {
       due: depositAmount,
@@ -96,7 +101,7 @@ export const summarizeLedger = ({ finalAmount = 0, depositAmount = 0 }, records 
       refunded: depositRefunded,
       deducted: depositDeducted,
       held: depositCollected - depositRefunded - depositDeducted,
-      outstanding: Math.max(depositAmount - depositCollected, 0)
+      outstanding: Math.max(depositAmount - sumOf(applied, 'deposit', 'payment'), 0)
     }
   };
 };
@@ -104,6 +109,11 @@ export const summarizeLedger = ({ finalAmount = 0, depositAmount = 0 }, records 
 // Đơn đã thanh toán trước khi có sổ (không có ledgerVersion) có sổ không đầy đủ: không dùng số liệu sổ để
 // chặn hay quyết định tiền cho các đơn này.
 export const isLedgerComplete = (booking) => (booking.ledgerVersion || 0) >= 1;
+
+// Đơn đã thanh toán trước khi có sổ: khoản gốc không nằm trong sổ, nên không thể suy ra từ sổ là đã hoàn hết.
+export const hasUnrecordedPayment = (booking) => (
+  !isLedgerComplete(booking) && (booking.paymentStatus === 'paid' || Boolean(booking.paidAt))
+);
 
 // Thanh toán phần còn lại (tiền thuê còn thiếu + tiền thế chấp còn thiếu) cho đơn đã xác nhận.
 // Chỉ kiểm tra theo thông tin đơn, không cần truy vấn sổ.
@@ -117,10 +127,10 @@ export const getBalanceBlockReason = (booking) => {
 
 // Số tiền khách phải trả thêm: đúng phần còn thiếu của từng khoản, do server tính từ sổ.
 // Thế chấp luôn là 0 hoặc đủ (sổ không bao giờ có thế chấp thu một phần).
-export const planBalancePayment = (booking, records) => {
+export const planBalancePayment = (booking, records, unappliedEventIds) => {
   const blocked = getBalanceBlockReason(booking);
   if (blocked) return { ok: false, code: blocked };
-  const summary = summarizeLedger(booking, records);
+  const summary = summarizeLedger(booking, records, unappliedEventIds);
   const allocation = { rental: summary.rental.outstanding, deposit: summary.deposit.outstanding };
   const amount = allocation.rental + allocation.deposit;
   if (amount <= 0) return { ok: false, code: 'nothing_due' };
@@ -129,5 +139,6 @@ export const planBalancePayment = (booking, records) => {
 
 export const getBookingFinancialSummary = async (booking, { session } = {}) => {
   const records = await BookingPaymentRecord.find({ booking: booking._id }).session(session || null).lean();
-  return { ledgerComplete: isLedgerComplete(booking), ...summarizeLedger(booking, records) };
+  const unappliedIds = await findUnappliedEventIds(booking._id, session || null);
+  return { ledgerComplete: isLedgerComplete(booking), ...summarizeLedger(booking, records, unappliedIds) };
 };

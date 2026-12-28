@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Booking from '../models/Booking.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
 import { getBookingFinancialSummary, getBalanceBlockReason, planBalancePayment } from '../services/payment/bookingLedger.js';
+import { findUnappliedEventIds } from '../services/booking/unappliedMoney.js';
 import { collectBalanceAtPickup, CollectionError } from '../services/payment/pickupCollection.js';
 
 const moneyView = (booking) => ({
@@ -43,7 +44,7 @@ export const getBalanceDue = async (req, res) => {
     if (blocked) return res.json({ success: true, payable: false, reason: blocked });
 
     const records = await BookingPaymentRecord.find({ booking: booking._id }).lean();
-    const plan = planBalancePayment(booking, records);
+    const plan = planBalancePayment(booking, records, await findUnappliedEventIds(booking._id));
     if (!plan.ok) return res.json({ success: true, payable: false, reason: plan.code });
     return res.json({ success: true, payable: true, amount: plan.amount, allocation: plan.allocation });
   } catch (error) {

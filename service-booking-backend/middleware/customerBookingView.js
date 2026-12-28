@@ -1,4 +1,5 @@
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
+import { hasUnrecordedPayment } from '../services/payment/bookingLedger.js';
 
 // Lọc mọi đơn đặt xe trước khi trả cho khách: bỏ ghi chú và danh tính nội bộ của Admin, bỏ thông tin tài khoản
 // thừa, và không báo "đã hoàn tiền" khi mới hoàn một phần. Dữ liệu trong DB không đổi.
@@ -26,6 +27,8 @@ const toCustomerBooking = (booking, records) => {
   // user đã populate là object có các trường hồ sơ; chưa populate thì chỉ là id.
   if (view.user?.email !== undefined) view.user = pick(view.user, CUSTOMER_USER_FIELDS);
   const refundSummary = summarizeRefunds(records);
+  // Đơn trả tiền trước khi có sổ: khoản gốc không có trong sổ nên không bao giờ báo "đã hoàn toàn bộ".
+  if (refundSummary.status === 'full' && hasUnrecordedPayment(booking)) refundSummary.status = 'partial';
   if (refundSummary.status !== 'none') {
     view.refundSummary = refundSummary;
     if (refundSummary.status !== 'full' && view.paymentStatus === 'refunded') view.paymentStatus = 'paid';

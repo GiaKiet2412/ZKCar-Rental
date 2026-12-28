@@ -7,6 +7,7 @@ import { runCouponTransaction, redeemCouponForBooking } from './couponReservatio
 import { findConflictingPaidBooking } from './booking/vehicleAvailability.js';
 import BookingPaymentRecord from '../models/BookingPaymentRecord.js';
 import { getRefundPolicySnapshot } from './booking/refundPolicyStore.js';
+import { findUnappliedEventIds } from './booking/unappliedMoney.js';
 import { parseVnpayDate } from './payment/vnpayTime.js';
 import {
   inferAllocationFromAmount, validateAllocation, recordOnlinePayment,
@@ -71,7 +72,7 @@ const markNeedsReview = (bookingId, reason, session) => Booking.updateOne(
 // hoặc khoản trả vượt phần còn thiếu thì tiền vẫn được ghi sổ (tiền thật đã về) và đơn chuyển sang đối soát.
 const settleBalancePayment = async ({ current, currentEvent, bookingId, session }) => {
   const records = await BookingPaymentRecord.find({ booking: current._id }).session(session).lean();
-  const summary = summarizeLedger(current, records);
+  const summary = summarizeLedger(current, records, await findUnappliedEventIds(current._id, session));
   const allocation = getEventAllocation(current, currentEvent);
 
   let reason = null;
