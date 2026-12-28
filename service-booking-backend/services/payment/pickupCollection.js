@@ -1,6 +1,7 @@
 import Booking from '../../models/Booking.js';
 import BookingPaymentRecord, { LEDGER_COMPONENTS } from '../../models/BookingPaymentRecord.js';
 import { runCouponTransaction } from '../couponReservationService.js';
+import { findUnappliedEventIds } from '../booking/unappliedMoney.js';
 import { getBalanceBlockReason, planBalancePayment, getBookingFinancialSummary } from './bookingLedger.js';
 
 // Admin ghi nhận khoản khách trả thêm khi nhận xe (tiền mặt / chuyển khoản).
@@ -56,7 +57,7 @@ export const collectBalanceAtPickup = async ({ bookingId, actorId, ...input }) =
     if (blocked) throw fail(blocked);
 
     const records = await BookingPaymentRecord.find({ booking: booking._id }).session(session).lean();
-    const plan = planBalancePayment(booking, records);
+    const plan = planBalancePayment(booking, records, await findUnappliedEventIds(booking._id, session));
     if (!plan.ok) throw fail(plan.code);
     if (plan.amount !== expectedAmount) {
       throw new CollectionError(409, 'amount_changed', 'Số tiền còn thiếu đã thay đổi, vui lòng tải lại đơn rồi thử lại.');
