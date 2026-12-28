@@ -84,7 +84,9 @@ test('unapplied payments never reduce what is still owed (MongoDB Replica Set)',
   const listed = async (b) => (await request('GET', `/admin/all?search=${b._id}`)).body.bookings[0];
   const refundUnapplied = (b, amount) => request('POST', `/${b._id}/unapplied-refund`,
     { reason: 'hoàn khoản trả thừa', expectedRefundAmount: amount, idempotencyKey: nextKey() });
-  const resolve = (b, row, status) => request('PATCH', `/${b._id}/refunds/${row._id}`, { status });
+  const resolve = (b, row, status) => request('PATCH', `/${b._id}/refunds/${row._id}`, {
+    status, ...(status === 'completed' ? { note: 'Đã chuyển khoản REF-TEST' } : {})
+  });
   // Giả lập thao tác đóng đối soát của D3 (chưa có): chỉ để kiểm tra các số liệu phía sau cờ needsReview.
   const clearFlag = (b) => Booking.updateOne({ _id: b._id }, { $set: { needsReview: false } });
 

@@ -40,7 +40,7 @@ const BookingPaymentPanel = ({ booking, summary, loadError, onCollected }) => {
         <p className="text-sm text-gray-600">
           Đơn này được thanh toán trước khi có sổ thu chi nên không có chi tiết thu chi. Việc giao xe vẫn xử lý như trước.
         </p>
-        <AdminRefundPanel booking={booking} records={summary.records || []} onChanged={onCollected} />
+        <AdminRefundPanel booking={booking} records={summary.records || []} ledgerComplete={summary.ledgerComplete} onChanged={onCollected} />
       </div>
     );
   }
@@ -187,7 +187,7 @@ const BookingPaymentPanel = ({ booking, summary, loadError, onCollected }) => {
           {booking.needsReview ? " vì đang ở trạng thái \"Cần xử lý\"." : " ở trạng thái hiện tại."}
         </p>
       )}
-      <AdminRefundPanel booking={booking} records={records} onChanged={onCollected} />
+      <AdminRefundPanel booking={booking} records={records} ledgerComplete={summary.ledgerComplete} onChanged={onCollected} />
     </div>
   );
 };

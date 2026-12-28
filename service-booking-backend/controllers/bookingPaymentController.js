@@ -100,8 +100,11 @@ export const getAdminRefunds = async (req, res) => {
         .limit(limit)
         .populate({
           path: 'booking',
-          select: 'status paymentStatus customerInfo guestInfo pickupDate returnDate vehicle cancellation needsReview reviewReason',
-          populate: { path: 'vehicle', select: 'name' }
+          select: 'status paymentStatus customerInfo guestInfo user pickupDate returnDate vehicle cancellation needsReview reviewReason',
+          populate: [
+            { path: 'vehicle', select: 'name' },
+            { path: 'user', select: 'name email phone' }
+          ]
         })
         .populate('parentRecord', 'amount method occurredAt')
         .populate('recordedBy', 'name')

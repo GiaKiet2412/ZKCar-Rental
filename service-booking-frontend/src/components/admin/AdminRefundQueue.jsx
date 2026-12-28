@@ -59,7 +59,7 @@ const AdminRefundQueue = ({ onViewBooking }) => {
                   <tbody>
                     {data.refunds.map((row) => {
                       const booking = row.booking || {};
-                      const customer = booking.customerInfo || booking.guestInfo || {};
+                      const customer = booking.user || booking.customerInfo || booking.guestInfo || {};
                       return <tr key={row._id} className="border-b">
                         <td className="whitespace-nowrap p-2">{date(row.createdAt)}</td>
                         <td className="p-2">

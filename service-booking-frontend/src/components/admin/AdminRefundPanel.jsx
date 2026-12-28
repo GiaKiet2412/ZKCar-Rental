@@ -13,7 +13,7 @@ const newRequestKey = () => (
     : `refund-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 );
 
-const AdminRefundPanel = ({ booking, records = [], onChanged }) => {
+const AdminRefundPanel = ({ booking, records = [], ledgerComplete = false, onChanged }) => {
   const [cause, setCause] = useState(booking.cancellation?.cause || "customer");
   const [preview, setPreview] = useState(null);
   const [previewType, setPreviewType] = useState("");
@@ -25,10 +25,10 @@ const AdminRefundPanel = ({ booking, records = [], onChanged }) => {
 
   const refunds = records.filter((record) => record.type === "refund");
   const pendingRefunds = refunds.filter((record) => record.status === "pending");
-  const canPreviewPolicy = booking.paymentStatus === "paid"
+  const canPreviewPolicy = ledgerComplete && booking.paymentStatus === "paid"
     && ((!booking.needsReview && ["pending", "confirmed"].includes(booking.status))
       || (booking.status === "cancelled" && Boolean(booking.cancellation?.cause)));
-  const canPreviewUnapplied = Boolean(booking.needsReview);
+  const canPreviewUnapplied = ledgerComplete && Boolean(booking.needsReview);
 
   const requestPreview = async (type) => {
     setLoading(true);
@@ -104,6 +104,12 @@ const AdminRefundPanel = ({ booking, records = [], onChanged }) => {
           Các lệnh hoàn được ghi trong sổ thu chi. Hoàn tiền thuê không tự xử lý tiền thế chấp.
         </p>
       </div>
+
+      {!ledgerComplete && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          Đơn được thanh toán trước khi hệ thống có sổ thu chi. Không thể tự động tính và ghi nhận hoàn tiền an toàn từ dữ liệu hiện có; cần đối chiếu giao dịch gốc và xử lý thủ công.
+        </p>
+      )}
 
       {canPreviewPolicy && (
         <div className="rounded-lg border p-3 space-y-3">
