@@ -6,7 +6,7 @@ import { runCouponTransaction } from '../couponReservationService.js';
 import { allocateNewestFirst, buildRefundPreview, readRentalLedger, REFUND_CAUSES } from './refundPolicy.js';
 import { findUnappliedEventIds, splitLedger } from './unappliedMoney.js';
 import { getBookingRefundPolicy } from './refundPolicyStore.js';
-import { summarizeLedger } from '../payment/bookingLedger.js';
+import { hasUnrecordedPayment, summarizeLedger } from '../payment/bookingLedger.js';
 import { RefundError } from './refundErrors.js';
 
 // Admin hủy đơn đã thanh toán và hoàn tiền thuê, hoặc hoàn khoản tiền chưa áp dụng vào đơn. Mọi thao tác đều ghi vào document đơn trong cùng transaction,
@@ -33,8 +33,10 @@ const validateRequest = ({ reason, expectedRefundAmount, idempotencyKey }) => {
 };
 
 // Đơn chỉ được coi là "đã hoàn tiền" khi toàn bộ tiền đã thu (kể cả thế chấp) đã hoàn xong thật.
-// Hoàn một phần giữ trạng thái thanh toán cũ.
+// Hoàn một phần giữ trạng thái thanh toán cũ. Đơn trả tiền trước khi có sổ cũng giữ nguyên: sổ chỉ có các khoản
+// đến sau, hoàn hết chúng không có nghĩa là đã hoàn khoản gốc.
 const refreshPaymentStatus = (booking, records) => {
+  if (hasUnrecordedPayment(booking)) return;
   const total = (type, status) => records.filter((record) => record.type === type && record.status === status)
     .reduce((sum, record) => sum + record.amount, 0);
   const done = total('refund', 'completed');
