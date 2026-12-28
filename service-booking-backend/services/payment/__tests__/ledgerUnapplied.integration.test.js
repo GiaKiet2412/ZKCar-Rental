@@ -179,13 +179,20 @@ test('unapplied payments never reduce what is still owed (MongoDB Replica Set)',
   });
 
   await t.test('policy refund with a fee does not turn a cancelled booking into new debt', async () => {
-    const b = await makeBooking({ refundPolicySnapshot: undefined });
+    // Nhận xe sau 12 giờ và đã trả tiền từ 3 ngày trước: khách hủy lúc này bị trừ phí, chỉ được hoàn một phần.
+    const pickup = Date.now() + 12 * HOUR;
+    const b = await makeBooking({ pickupDate: new Date(pickup), returnDate: new Date(pickup + 24 * HOUR) });
     await pay(b, 2000000);
+    await Booking.updateOne({ _id: b._id }, { $set: { paidAt: new Date(Date.now() - 72 * HOUR) } });
+    const { preview } = (await request('GET', `/${b._id}/refund-preview?cause=customer`)).body;
+    assert.equal(preview.refundAmount, 1600000);
     const cancel = await request('POST', `/${b._id}/refund`, {
-      cause: 'owner', reason: 'chủ xe hủy chuyến', expectedRefundAmount: 2000000, idempotencyKey: nextKey()
+      cause: 'customer', reason: 'khách xin hủy chuyến', expectedRefundAmount: 1600000, idempotencyKey: nextKey()
     });
     assert.equal(cancel.status, 201);
-    assert.equal((await summaryOf(b)).rental.outstanding, 0);
+    const summary = await summaryOf(b);
+    assert.equal(summary.rental.refunded, 1600000);
+    assert.equal(summary.rental.outstanding, 0);
   });
 
   // Đơn thanh toán trước khi có sổ: khoản gốc không có dòng thu nào trong sổ.
