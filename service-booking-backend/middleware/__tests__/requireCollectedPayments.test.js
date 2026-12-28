@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import Booking from '../../models/Booking.js';
 import BookingPaymentRecord from '../../models/BookingPaymentRecord.js';
+import ProviderPaymentEvent from '../../models/ProviderPaymentEvent.js';
 import { requireCollectedPayments } from '../requireCollectedPayments.js';
 
 // Không cần database: giả lập đơn và sổ thu chi để kiểm tra việc chặn bắt đầu chuyến / hoàn thành.
@@ -12,6 +13,7 @@ const payment = (component, amount) => ({ component, type: 'payment', amount, st
 
 const run = async (t, { middleware, params = { id }, body = {}, booking = holdBooking, records = [] }) => {
   t.mock.method(Booking, 'findById', async () => booking);
+  t.mock.method(ProviderPaymentEvent, 'find', () => ({ select() { return this; }, session() { return this; }, lean: async () => [] }));
   t.mock.method(BookingPaymentRecord, 'find', () => ({ session() { return this; }, lean: async () => records }));
   const res = { statusCode: 200, body: null };
   res.status = (code) => { res.statusCode = code; return res; };
