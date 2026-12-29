@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import Booking from '../../models/Booking.js';
 import BookingPaymentRecord from '../../models/BookingPaymentRecord.js';
 import CouponReservation from '../../models/CouponReservation.js';
+import Discount from '../../models/Discount.js';
 import ProviderPaymentEvent from '../../models/ProviderPaymentEvent.js';
 import RefundPolicy from '../../models/RefundPolicy.js';
 import Vehicle from '../../models/Vehicle.js';
@@ -28,7 +29,7 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
   url.pathname = `${url.pathname}_closure`;
   await mongoose.connect(url.toString());
   await mongoose.connection.dropDatabase();
-  const models = [Booking, BookingPaymentRecord, CouponReservation, ProviderPaymentEvent, RefundPolicy, Vehicle];
+  const models = [Booking, BookingPaymentRecord, CouponReservation, Discount, ProviderPaymentEvent, RefundPolicy, Vehicle];
   await Promise.all(models.map((model) => model.init()));
   const app = express();
   app.use(express.json());
@@ -167,7 +168,12 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
   };
 
   await t.test('admin can close and cancel a pending booking after unapplied money is refunded', async () => {
-    const b = await makeBooking();
+    const discount = await Discount.create({
+      code: 'CLOSE10', discountType: 'percent', discountValue: 10,
+      quantity: 4, validFrom: new Date(Date.now() - DAY), validTo: new Date(Date.now() + 10 * DAY)
+    });
+    const b = await makeBooking({ discountCode: discount.code });
+    await CouponReservation.create({ booking: b._id, discount: discount._id, status: 'reserved' });
     await makeBooking({
       vehicle: b.vehicle, pickupDate: b.pickupDate, returnDate: b.returnDate,
       status: 'confirmed', paymentStatus: 'paid'
@@ -189,6 +195,9 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     assert.equal(after.paymentStatus, 'pending');
     assert.equal(after.reviewResolutions.length, 1);
     assert.equal((await ProviderPaymentEvent.findById(event._id).lean()).status, 'reconciliation_required');
+    const reservation = await CouponReservation.findOne({ booking: b._id }).lean();
+    assert.equal(reservation.status, 'released');
+    assert.equal((await Discount.findById(discount._id).lean()).quantity, 5);
   });
 
   await t.test('pending cancellation is rejected when money was already applied', async () => {

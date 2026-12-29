@@ -6,8 +6,8 @@ import { releaseCouponForBooking, runCouponTransaction } from '../couponReservat
 import { loadReconciliations } from './reconciliationQueries.js';
 import { findConflictingPaidBooking } from './vehicleAvailability.js';
 
-// Đóng đối soát (D3b.3): gỡ needsReview khi không còn blocker; pending có thể được hủy cùng transaction.
-// Không đổi trạng thái thanh toán, trạng thái giao dịch hay sổ thu chi.
+// Đóng đối soát (D3b.3): gỡ needsReview khi không còn gì vướng, kèm lịch sử chỉ ghi thêm trên đơn.
+// Không đổi trạng thái đơn, trạng thái thanh toán, trạng thái giao dịch hay sổ thu chi.
 
 export class ClosureError extends Error {
   constructor(status, code, message, details) {
@@ -29,11 +29,6 @@ export const buildSnapshot = ({ booking, events, records, assessment }) => ({
     needsReview: Boolean(booking.needsReview),
     reviewReason: booking.reviewReason ?? null,
     ledgerVersion: booking.ledgerVersion ?? null,
-    paidAt: booking.paidAt ?? null,
-    cancellation: booking.cancellation ? {
-      cause: booking.cancellation.cause ?? null,
-      refundTotal: booking.cancellation.refundTotal ?? null
-    } : null,
     vehicle: id(booking.vehicle),
     pickupDate: booking.pickupDate ?? null,
     returnDate: booking.returnDate ?? null,
@@ -52,7 +47,7 @@ export const buildSnapshot = ({ booking, events, records, assessment }) => ({
   })),
   records: records.map((record) => ({
     id: id(record._id), type: record.type, component: record.component,
-    status: record.status, amount: record.amount, method: record.method ?? null,
+    status: record.status, amount: record.amount,
     providerEvent: id(record.providerEvent), parentRecord: id(record.parentRecord),
     updatedAt: record.updatedAt ?? null
   })),
