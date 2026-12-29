@@ -22,7 +22,7 @@ import { blockWhenUnderReview } from '../middleware/blockWhenUnderReview.js';
 import { enforceServerQuote } from '../middleware/enforceServerQuote.js';
 import { issueBookingAccessToken, requireBookingAccess } from '../middleware/bookingAccess.js';
 import { customerBookingView } from '../middleware/customerBookingView.js';
-import { getReconciliation, listReconciliations } from '../controllers/reconciliationController.js';
+import { closeBookingReconciliation, getReconciliation, listReconciliations } from '../controllers/reconciliationController.js';
 
 const router = express.Router();
 
@@ -38,6 +38,7 @@ router.post('/:id/status-correction', protect, checkRole('admin'), correctBookin
 router.patch('/:id/status', protect, checkRole('admin'), blockWhenUnderReview, requireCollectedPayments(), updateBookingStatus);
 router.patch('/:id/complete', protect, checkRole('admin'), blockWhenUnderReview, requireCollectedPayments({ always: true }), completeBooking);
 router.get('/:id/reconciliation', protect, checkRole('admin'), getReconciliation);
+router.post('/:id/reconciliation/close', protect, checkRole('admin'), closeBookingReconciliation);
 router.get('/:id/payment-summary', protect, checkRole('admin'), getBookingPaymentSummary);
 router.post('/:id/collect-payment', protect, checkRole('admin'), collectBookingPayment);
 router.post('/:id/refund', protect, checkRole('admin'), executeBookingRefund);
