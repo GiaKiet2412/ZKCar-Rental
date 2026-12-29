@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import Booking from '../../models/Booking.js';
 import ProviderPaymentEvent from '../../models/ProviderPaymentEvent.js';
-import { runCouponTransaction } from '../couponReservationService.js';
+import { releaseCouponForBooking, runCouponTransaction } from '../couponReservationService.js';
 import { loadReconciliations } from './reconciliationQueries.js';
 import { findConflictingPaidBooking } from './vehicleAvailability.js';
 
@@ -36,11 +36,20 @@ export const buildSnapshot = ({ booking, events, records, assessment }) => ({
   },
   events: events.map((event) => ({
     id: id(event._id), status: event.status, amount: event.amount,
-    transactionNo: event.transactionNo ?? null, updatedAt: event.updatedAt ?? null
+    purpose: event.purpose ?? null,
+    allocation: event.allocation ? {
+      rental: event.allocation.rental ?? null,
+      deposit: event.allocation.deposit ?? null
+    } : null,
+    transactionNo: event.transactionNo ?? null,
+    reconciliationReason: event.reconciliationReason ?? null,
+    updatedAt: event.updatedAt ?? null
   })),
   records: records.map((record) => ({
     id: id(record._id), type: record.type, component: record.component,
-    status: record.status, amount: record.amount, updatedAt: record.updatedAt ?? null
+    status: record.status, amount: record.amount,
+    providerEvent: id(record.providerEvent), parentRecord: id(record.parentRecord),
+    updatedAt: record.updatedAt ?? null
   })),
   conflicts: assessment.conditions.find((condition) => condition.code === 'vehicle_conflict')?.details.bookingIds || []
 });
@@ -54,14 +63,21 @@ const readText = (value, code, message) => {
 };
 
 export const parseClosureRequest = (body = {}) => {
-  const { reason, snapshot, idempotencyKey, verification } = body || {};
+  const { reason, snapshot, idempotencyKey, verification, cancelPendingBooking } = body || {};
+  if (cancelPendingBooking !== undefined && typeof cancelPendingBooking !== 'boolean') {
+    throw new ClosureError(400, 'invalid_pending_cancellation', 'Lựa chọn hủy đơn chờ không hợp lệ.');
+  }
   if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9_-]{8,100}$/.test(idempotencyKey)) {
     throw new ClosureError(400, 'invalid_idempotency_key', 'Thiếu hoặc sai mã chống gửi trùng.');
   }
   if (typeof snapshot !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot)) {
     throw new ClosureError(400, 'invalid_snapshot', 'Thiếu phiên bản dữ liệu đã xem.');
   }
-  const parsed = { idempotencyKey, snapshot, reason: readText(reason, 'reason_required', 'Lý do đóng đối soát phải từ 5 đến 500 ký tự.') };
+  const parsed = {
+    idempotencyKey, snapshot,
+    reason: readText(reason, 'reason_required', 'Lý do đóng đối soát phải từ 5 đến 500 ký tự.'),
+    cancelPendingBooking: cancelPendingBooking === true
+  };
   if (verification !== undefined && verification !== null) {
     const { eventIds } = verification;
     const valid = Array.isArray(eventIds) && eventIds.length > 0 && eventIds.length <= 100
@@ -80,7 +96,9 @@ export const parseClosureRequest = (body = {}) => {
 export const closeReconciliation = async ({ bookingId, actorId, body, hooks = {} }) => {
   const request = parseClosureRequest(body);
   if (!mongoose.isValidObjectId(bookingId)) throw new ClosureError(400, 'invalid_booking_id', 'Mã đơn không hợp lệ');
-  const requestHash = sha256([id(actorId), request.reason, request.snapshot, request.verification ?? null]);
+  const requestHash = sha256([
+    id(actorId), request.reason, request.snapshot, request.verification ?? null, request.cancelPendingBooking
+  ]);
 
   return runCouponTransaction(async (session) => {
     const booking = await Booking.findById(bookingId).select('+reviewResolutions').session(session).lean();
@@ -111,7 +129,19 @@ export const closeReconciliation = async ({ bookingId, actorId, body, hooks = {}
       throw new ClosureError(409, 'state_changed', 'Dữ liệu đã thay đổi sau khi bạn xem. Hãy tải lại và kiểm tra.');
     }
     const { conditions, money } = data.assessment;
-    const blockers = conditions.filter((condition) => !condition.requiresAdminVerification);
+    const cancelPending = request.cancelPendingBooking;
+    if (cancelPending && booking.status !== 'pending') {
+      throw new ClosureError(409, 'pending_cancellation_not_applicable', 'Chỉ có thể hủy booking đang pending trong thao tác này.');
+    }
+    if (cancelPending && (
+      booking.paymentStatus === 'paid'
+      || money.rental.applied.total.collected > 0
+      || money.deposit.applied.total.collected > 0
+    )) {
+      throw new ClosureError(409, 'pending_cancellation_unsafe', 'Booking pending vẫn có khoản tiền đã áp dụng; cần xử lý theo quy trình hủy và hoàn tiền riêng.');
+    }
+    const blockers = conditions.filter((condition) => !condition.requiresAdminVerification
+      && !(cancelPending && condition.code === 'booking_still_pending'));
     if (blockers.length) {
       throw new ClosureError(409, 'review_blocked', 'Chưa thể đóng đối soát vì còn điều kiện chưa đạt.', { conditions: blockers });
     }
@@ -138,7 +168,11 @@ export const closeReconciliation = async ({ bookingId, actorId, body, hooks = {}
       } : {}),
       snapshotToken: token,
       snapshot: { ...buildSnapshot(data), money },
-      result: { outcome: 'closed', verifiedConditions: verifiable.map((condition) => condition.code) }
+      result: {
+        outcome: cancelPending ? 'cancelled' : 'closed',
+        ...(cancelPending ? { bookingStatus: 'cancelled' } : {}),
+        verifiedConditions: verifiable.map((condition) => condition.code)
+      }
     };
 
     // Chạm vào các giao dịch (không đổi status) để callback đến trong lúc này phải chờ transaction kết thúc,
@@ -147,12 +181,23 @@ export const closeReconciliation = async ({ bookingId, actorId, body, hooks = {}
       { booking: booking._id }, { $set: { updatedAt: now } }, { session, timestamps: false }
     );
     const updated = await Booking.updateOne(
-      { _id: booking._id, needsReview: true },
-      { $set: { needsReview: false }, $unset: { reviewReason: 1 }, $push: { reviewResolutions: resolution } },
+      {
+        _id: booking._id,
+        needsReview: true,
+        ...(cancelPending ? { status: 'pending', paymentStatus: { $ne: 'paid' } } : {})
+      },
+      {
+        $set: { needsReview: false, ...(cancelPending ? { status: 'cancelled' } : {}) },
+        $unset: { reviewReason: 1 },
+        $push: { reviewResolutions: resolution }
+      },
       { session }
     );
     if (updated.modifiedCount !== 1) {
       throw new ClosureError(409, 'state_changed', 'Dữ liệu đã thay đổi sau khi bạn xem. Hãy tải lại và kiểm tra.');
+    }
+    if (cancelPending) {
+      await releaseCouponForBooking({ bookingId: booking._id, session });
     }
     await hooks.beforeCommit?.();
     return { alreadyClosed: false, needsReview: false, resolution };

@@ -166,6 +166,39 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     }
   };
 
+  await t.test('admin can close and cancel a pending booking after unapplied money is refunded', async () => {
+    const b = await makeBooking();
+    await makeBooking({
+      vehicle: b.vehicle, pickupDate: b.pickupDate, returnDate: b.returnDate,
+      status: 'confirmed', paymentStatus: 'paid'
+    });
+    const event = await register(b);
+    assert.equal((await callback(event)).outcome, 'reconciliation_required');
+    await refundUnapplied(b);
+
+    const before = await stored(b);
+    assert.equal(before.status, 'pending');
+    assert.equal(before.paymentStatus, 'pending');
+    const res = await close(b, { cancelPendingBooking: true });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.resolution.result.outcome, 'cancelled');
+
+    const after = await stored(b);
+    assert.equal(after.status, 'cancelled');
+    assert.equal(after.needsReview, false);
+    assert.equal(after.paymentStatus, 'pending');
+    assert.equal(after.reviewResolutions.length, 1);
+    assert.equal((await ProviderPaymentEvent.findById(event._id).lean()).status, 'reconciliation_required');
+  });
+
+  await t.test('pending cancellation is rejected when money was already applied', async () => {
+    const { b } = await closable();
+    await Booking.collection.updateOne({ _id: b._id }, { $set: { status: 'pending' } });
+    const res = await close(b, { cancelPendingBooking: true });
+    assert.equal(res.body.code, 'pending_cancellation_unsafe');
+    await assertStillOpen(b);
+  });
+
   for (const [code, apply] of Object.entries(BLOCKERS)) {
     await t.test(`refuses to close: ${code}`, async () => {
       const data = await closable();
@@ -215,6 +248,22 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     assert.equal(res.body.code, 'verification_mismatch');
     assert.deepEqual(res.body.eventIds, [failed, later].map((e) => String(e._id)).sort());
     assert.equal((await stored(b)).reviewResolutions.length, 1);
+  });
+
+  await t.test('snapshot detects allocation and ledger-link changes even without timestamp changes', async () => {
+    const { b, duplicate } = await closable();
+    const body = await bodyFor(b);
+    const refund = await BookingPaymentRecord.findOne({ booking: b._id, type: 'refund' }).lean();
+    await ProviderPaymentEvent.collection.updateOne(
+      { _id: duplicate._id }, { $set: { allocation: { rental: 499999, deposit: 0 } } }
+    );
+    await BookingPaymentRecord.collection.updateOne(
+      { _id: refund._id },
+      { $set: { providerEvent: new mongoose.Types.ObjectId(), parentRecord: new mongoose.Types.ObjectId() } }
+    );
+    const res = await call('POST', `/${b._id}/reconciliation/close`, body);
+    assert.equal(res.body.code, 'state_changed');
+    await assertStillOpen(b);
   });
 
   await t.test('stale snapshot is rejected', async () => {
@@ -293,6 +342,18 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     }), { code: 'state_changed' });
     assert.equal(calls, 1);
     await assertLateMoneyKept(b, late);
+    await assertStillOpen(b);
+  });
+
+  await t.test('failed callback racing after assessment invalidates the close snapshot', async () => {
+    const { b, late, body } = await withOpenOrder();
+    let callbackResult;
+    await assert.rejects(closeReconciliation({
+      bookingId: String(b._id), actorId: admin._id, body,
+      hooks: { afterAssessment: async () => { callbackResult = await callback(late, 'cancel'); } }
+    }), { code: 'state_changed' });
+    assert.equal(callbackResult.outcome, 'failed');
+    assert.equal((await ProviderPaymentEvent.findById(late._id).lean()).status, 'failed');
     await assertStillOpen(b);
   });
 
