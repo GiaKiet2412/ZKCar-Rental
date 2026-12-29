@@ -134,6 +134,47 @@ test('admin reconciliation assessment is read-only (MongoDB Replica Set)', { ski
     assert.equal(await dump(), before);
   });
 
+  // Ghi lại contract callback mà D3b.3 phải dựa vào. Không phải hành vi mới của D3b.2.
+  const callback = (event, result) => processVnpayCallback(buildMockCallback({ event, result }));
+  const codesOf = async (b) => (await get(`/${b._id}/reconciliation`)).body.assessment.conditions.map((c) => c.code);
+  // Giả lập thao tác đóng đối soát của D3b.3 (chưa có).
+  const clearFlag = (b) => Booking.updateOne({ _id: b._id }, { $set: { needsReview: false } });
+  const flagged = async (b) => (await Booking.findById(b._id).lean()).needsReview;
+
+  await t.test('a failed order can still succeed late and reopens the review', async () => {
+    const b = await makeBooking();
+    const paid = await register(b, 500000);
+    const late = await register(b, 500000);
+    await settle(paid);
+    await callback(late, 'cancel');
+    assert.ok((await codesOf(b)).includes('payment_failed_unverified'));
+
+    assert.equal((await settle(late)).outcome, 'reconciliation_required');
+    assert.equal(await flagged(b), true);
+    assert.equal(await BookingPaymentRecord.countDocuments({ providerEvent: late._id }), 1);
+    assert.deepEqual(await codesOf(b), ['unapplied_rental_unrefunded']);
+  });
+
+  await t.test('a late success on a cancelled booking is recorded and flagged again', async () => {
+    const b = await makeBooking();
+    const late = await register(b, 500000);
+    await Booking.updateOne({ _id: b._id }, { $set: { status: 'cancelled' } });
+    await clearFlag(b);
+    assert.equal((await settle(late)).outcome, 'reconciliation_required');
+    assert.equal(await flagged(b), true);
+    assert.equal(await BookingPaymentRecord.countDocuments({ providerEvent: late._id }), 1);
+    assert.equal((await Booking.findById(b._id).lean()).status, 'cancelled');
+  });
+
+  await t.test('a late success on a still payable booking is applied, not sent to reconciliation', async () => {
+    const b = await makeBooking();
+    const order = await register(b, 500000);
+    await callback(order, 'cancel');
+    assert.equal((await settle(order)).outcome, 'settled');
+    assert.equal(await flagged(b), false);
+    assert.equal((await Booking.findById(b._id).lean()).status, 'confirmed');
+  });
+
   await t.test('invalid and unknown ids', async () => {
     assert.equal((await get('/abc/reconciliation')).status, 400);
     assert.equal((await get(`/${new mongoose.Types.ObjectId()}/reconciliation`)).status, 404);

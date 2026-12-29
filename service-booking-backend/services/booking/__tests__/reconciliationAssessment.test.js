@@ -30,9 +30,15 @@ test('a booking that is not flagged is never eligible to close', () => {
   assert.equal(assess({ booking: { ...booking, needsReview: false } }).eligibleToClose, false);
 });
 
-test('received and initiated orders both block', () => {
+test('received, initiated and failed orders all block', () => {
   const extra = [...events, event('e3', 'received', 500), event('e4', 'initiated', 500), event('e5', 'failed', 500)];
-  assert.deepEqual(codes({ events: extra }), ['payment_processing', 'payment_unverified']);
+  assert.deepEqual(codes({ events: extra }), ['payment_processing', 'payment_unverified', 'payment_failed_unverified']);
+});
+
+test('only unverified orders are marked as needing admin verification', () => {
+  const extra = [...events, event('e3', 'received', 500), event('e4', 'initiated', 500), event('e5', 'failed', 500)];
+  assert.deepEqual(assess({ events: extra }).conditions.map((c) => [c.code, Boolean(c.requiresAdminVerification)]),
+    [['payment_processing', false], ['payment_unverified', true], ['payment_failed_unverified', true]]);
 });
 
 test('a pending refund is neither done nor ignored', () => {
@@ -45,7 +51,9 @@ test('a failed refund leaves the unapplied money open', () => {
 });
 
 test('a flag without any reconciliation event is unexplained', () => {
-  assert.deepEqual(codes({ events: [events[0]], records: [records[0]] }), ['no_reconciliation_event']);
+  const result = assess({ booking: { ...booking, reviewReason: 'booking_not_payable' }, events: [events[0]], records: [records[0]] });
+  assert.deepEqual(result.conditions.map((c) => c.code), ['no_reconciliation_event']);
+  assert.deepEqual(result.conditions[0].details, { reviewReason: 'booking_not_payable', eventStatuses: ['settled'] });
 });
 
 test('missing rows and wrong allocation are reported separately', () => {
@@ -100,6 +108,6 @@ test('pending booking, payment status mismatch and vehicle conflict', () => {
 });
 
 test('every condition code is stable and has a message', () => {
-  assert.equal(Object.keys(CONDITIONS).length, 16);
+  assert.equal(Object.keys(CONDITIONS).length, 17);
   for (const message of Object.values(CONDITIONS)) assert.ok(message.length > 0);
 });

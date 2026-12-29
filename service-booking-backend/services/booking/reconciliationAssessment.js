@@ -3,11 +3,25 @@ import { splitLedger } from './unappliedMoney.js';
 
 // Đánh giá (chỉ đọc) vì sao một đơn needsReview chưa thể đóng đối soát. Hàm thuần: không truy vấn, không ghi.
 // Mã điều kiện là hợp đồng với D3b.3: chỉ thêm mã mới, không đổi nghĩa mã cũ.
+//
+// Contract callback hiện tại (vnpayCallbackService): 'initiated' chưa có kết quả; 'failed' KHÔNG phải trạng thái
+// kết thúc, vì callback thành công đến sau cho cùng lệnh vẫn được nhận. Lệnh không có hạn, nên dữ liệu không
+// chứng minh được hai loại này sẽ không còn tiền về.
+//
+// Yêu cầu cho D3b.3 (chưa làm ở đây):
+//  1. Điều kiện có requiresAdminVerification chỉ được bỏ qua khi Admin đã xác minh với cổng thanh toán, và phải
+//     lưu người xác minh, thời điểm, lý do, đúng danh sách eventIds đã xác minh. Lệnh phát sinh sau đó lại vướng.
+//  2. Không đổi event.status khi xác minh hay đóng: callback đến muộn phải còn được xử lý, và tiền chưa áp dụng
+//     được nhận diện bằng trạng thái này.
+//  3. Callback đến muộn luôn phải được ghi nhận; đơn không nhận được khoản đó thì vào đối soát và bật lại cờ.
+//     Đơn còn nhận được (đang chờ và còn lịch xe, hoặc còn thiếu đúng khoản đó) hiện được chốt bình thường,
+//     nên D3b.3 không được giả định mọi callback muộn đều quay lại đối soát.
 export const CONDITIONS = {
   payment_processing: 'Cổng đã báo thu tiền nhưng giao dịch chưa được chốt vào đơn.',
   payment_unverified: 'Có lệnh thanh toán chưa có kết quả; dữ liệu hiện có không chứng minh được lệnh đã hết hiệu lực.',
+  payment_failed_unverified: 'Có lệnh thanh toán được báo thất bại; lệnh này vẫn có thể nhận kết quả thành công đến muộn.',
   refund_pending: 'Còn lệnh hoàn tiền đang chờ xác nhận.',
-  no_reconciliation_event: 'Đơn bị gắn cờ nhưng không có giao dịch đối soát nào giải thích.',
+  no_reconciliation_event: 'Đơn đang bị gắn cờ nhưng không có giao dịch nào ở trạng thái reconciliation_required, nên dữ liệu không cho biết cờ này ứng với khoản tiền nào.',
   ledger_missing: 'Giao dịch đã nhận tiền nhưng không có dòng thu trong sổ.',
   ledger_allocation_mismatch: 'Dòng thu trong sổ không khớp số tiền hoặc cách chia của giao dịch.',
   ledger_broken_link: 'Dòng sổ liên kết sai với giao dịch hoặc khoản thu gốc.',
@@ -22,6 +36,7 @@ export const CONDITIONS = {
   vehicle_conflict: 'Lịch xe của đơn đang trùng với đơn đã thanh toán khác.'
 };
 const DEFERRED_TO_D4 = new Set(['deposit_unresolved']);
+const NEEDS_VERIFICATION = new Set(['payment_unverified', 'payment_failed_unverified']);
 const ACTIVE_PAID = ['confirmed', 'ongoing', 'completed'];
 
 const sum = (rows) => rows.reduce((total, row) => total + row.amount, 0);
@@ -104,6 +119,7 @@ export const assessReconciliation = ({ booking, events = [], records = [], confl
     code,
     message: CONDITIONS[code],
     ...(DEFERRED_TO_D4.has(code) ? { deferredTo: 'D4' } : {}),
+    ...(NEEDS_VERIFICATION.has(code) ? { requiresAdminVerification: true } : {}),
     ...(details ? { details } : {})
   });
   const idsWithStatus = (status) => events.filter((event) => event.status === status).map((event) => String(event._id));
@@ -118,11 +134,18 @@ export const assessReconciliation = ({ booking, events = [], records = [], confl
   if (received.length) add('payment_processing', { eventIds: received });
   const initiated = idsWithStatus('initiated');
   if (initiated.length) add('payment_unverified', { eventIds: initiated });
+  const failed = idsWithStatus('failed');
+  if (failed.length) add('payment_failed_unverified', { eventIds: failed });
 
   const pending = records.filter((row) => row.type === 'refund' && row.status === 'pending');
   if (pending.length) add('refund_pending', { recordIds: pending.map((row) => String(row._id)), amount: sum(pending) });
 
-  if (booking.needsReview && !unappliedIds.size) add('no_reconciliation_event');
+  if (booking.needsReview && !unappliedIds.size) {
+    add('no_reconciliation_event', {
+      reviewReason: booking.reviewReason ?? null,
+      eventStatuses: [...new Set(events.map((event) => event.status))].sort()
+    });
+  }
 
   const eventLedger = checkEventLedger(events, records, ledgerComplete);
   if (eventLedger.missing.length) add('ledger_missing', { eventIds: eventLedger.missing });
