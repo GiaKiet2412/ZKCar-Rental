@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { getImageUrl } from "../../utils/imageUtils";
 import API from "../../api/axios";
 import BookingPaymentPanel from "./BookingPaymentPanel";
+import AdminReconciliationPanel from "./AdminReconciliationPanel";
 import { FaTimes, FaCheck, FaMapMarkerAlt, FaPhone, FaEnvelope, FaExclamationTriangle } from "react-icons/fa";
 import { getReviewReasonText } from "../../utils/bookingReviewUtils";
 
@@ -122,7 +123,7 @@ const BookingDetailModal = ({
                 <p className="text-sm text-red-700">{getReviewReasonText(booking.reviewReason)}</p>
                 <p className="text-sm text-red-700 mt-2">
                   Đơn đang chờ đối soát nên tạm khóa xác nhận, bắt đầu chuyến, hoàn thành và hủy đơn.
-                  Khoản tiền đã nhận được giữ nguyên trong sổ thu chi, chưa được hoàn lại.
+                  Xem số tiền còn phải hoàn và điều kiện đóng ở mục Đối soát bên dưới.
                 </p>
               </div>
             </div>
@@ -191,6 +192,14 @@ const BookingDetailModal = ({
               )}
             </div>
           </div>
+
+          <AdminReconciliationPanel
+            key={booking._id}
+            booking={booking}
+            reloadSignal={paymentSummary}
+            getStatusText={getStatusText}
+            onChanged={handleCollected}
+          />
 
           {/* Booking ID */}
           <div className="bg-gray-50 p-4 rounded-lg">
