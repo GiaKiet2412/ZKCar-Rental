@@ -1,5 +1,15 @@
 import mongoose from 'mongoose';
 
+// Nhật ký chốt tiền lỗi và phục hồi (D3b.4). Chỉ thêm dòng; không thay dữ liệu callback gốc.
+const recoveryAttemptSchema = new mongoose.Schema({
+  at: { type: Date, required: true },
+  source: { type: String, enum: ['callback', 'admin'], required: true },
+  by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  reason: { type: String },
+  outcome: { type: String, enum: ['settled', 'reconciliation_required', 'failed'], required: true },
+  detail: { type: String }
+}, { _id: false });
+
 const providerPaymentEventSchema = new mongoose.Schema({
   provider: { type: String, enum: ['vnpay'], required: true },
   booking: { type: mongoose.Schema.Types.ObjectId, ref: 'Booking', required: true },
@@ -23,7 +33,8 @@ const providerPaymentEventSchema = new mongoose.Schema({
     required: true
   },
   reconciliationReason: { type: String },
-  providerPaidAt: { type: Date }
+  providerPaidAt: { type: Date },
+  recoveryAttempts: { type: [recoveryAttemptSchema], default: undefined }
 }, { timestamps: true });
 
 providerPaymentEventSchema.index({ provider: 1, orderId: 1 }, { unique: true });
