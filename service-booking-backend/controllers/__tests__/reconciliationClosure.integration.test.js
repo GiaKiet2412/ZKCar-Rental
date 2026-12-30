@@ -232,6 +232,22 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     });
   }
 
+  // Sổ không còn tiền đã áp dụng, nên chỉ còn điều kiện paymentStatus === 'paid' trả đúng mã này.
+  await t.test('pending cancellation is rejected for a paid status without applied money', async () => {
+    const { b } = await closable();
+    const applied = await ProviderPaymentEvent.findOne({ booking: b._id, status: 'settled' }).lean();
+    await BookingPaymentRecord.deleteMany({ providerEvent: applied._id });
+    await ProviderPaymentEvent.deleteOne({ _id: applied._id });
+    await patch(b, { status: 'pending', paymentStatus: 'paid' });
+    const { money } = (await detail(b)).assessment;
+    assert.deepEqual([money.rental.applied.collected, money.deposit.applied.collected], [0, 0]);
+
+    const res = await close(b, { cancelPendingBooking: true });
+    assert.equal(res.body.code, 'pending_cancellation_unsafe', JSON.stringify(res.body));
+    await assertStillOpen(b);
+    assert.equal((await stored(b)).status, 'pending');
+  });
+
   for (const [code, apply] of Object.entries(BLOCKERS)) {
     await t.test(`refuses to close: ${code}`, async () => {
       const data = await closable();
