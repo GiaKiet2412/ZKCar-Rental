@@ -89,8 +89,16 @@ const AdminReconciliationPanel = ({ booking, reloadSignal, getStatusText, onChan
   const money = detail?.assessment.money;
   const unverifiedIds = conditions.filter((item) => VERIFY_CODES.includes(item.code))
     .flatMap((item) => item.details.eventIds).sort();
+  // Phản ánh điều kiện pending_cancellation_unsafe của server; server vẫn là nơi quyết định.
+  const cancelBlockReasons = detail?.booking.status === "pending" ? [
+    detail.booking.paymentStatus === "paid" && "Đơn đang ghi nhận đã thanh toán.",
+    money.rental.applied.collected > 0 && `Tiền thuê đã áp dụng vào đơn: ${formatCurrency(money.rental.applied.collected)}.`,
+    money.deposit.applied.collected > 0 && `Tiền thế chấp đã áp dụng vào đơn: ${formatCurrency(money.deposit.applied.collected)}.`,
+  ].filter(Boolean) : [];
+  const cancelUnsafe = cancelBlockReasons.length > 0;
+  const willCancel = cancelPending && !cancelUnsafe;
   const blockers = conditions.filter((item) => !item.requiresAdminVerification
-    && !(cancelPending && item.code === "booking_still_pending"));
+    && !(willCancel && item.code === "booking_still_pending"));
   const abnormal = (detail?.events || []).filter((event) => EVENT_STATUS[event.status]);
   const needsVerification = unverifiedIds.length > 0;
   const canClose = Boolean(detail) && !loading && !loadError && !blockers.length && validText(reason)
@@ -109,7 +117,7 @@ const AdminReconciliationPanel = ({ booking, reloadSignal, getStatusText, onChan
     const body = {
       reason: reason.trim(),
       snapshot: detail.snapshot,
-      cancelPendingBooking: cancelPending,
+      cancelPendingBooking: willCancel,
       ...(needsVerification ? { verification: { eventIds: unverifiedIds, reason: verifyReason.trim() } } : {}),
     };
     const content = JSON.stringify(body);
@@ -188,7 +196,11 @@ const AdminReconciliationPanel = ({ booking, reloadSignal, getStatusText, onChan
                 {blockers.map((item) => (
                   <li key={item.code}>
                     {item.message}
-                    <span className="block text-xs text-gray-700">{HINTS[item.code] || NO_TOOL}</span>
+                    <span className="block text-xs text-gray-700">
+                      {item.code === "booking_still_pending" && cancelUnsafe
+                        ? "Không thể hủy đơn tại đây (xem lý do bên dưới), nên chưa đóng được."
+                        : HINTS[item.code] || NO_TOOL}
+                    </span>
                     {item.code === "deposit_unresolved" && (
                       <span className="block text-xs text-gray-700">
                         Thế chấp chưa áp dụng: {formatCurrency(item.details?.unapplied)}; còn giữ sau khi đơn kết thúc: {formatCurrency(item.details?.heldAfterBookingEnded)}.
@@ -205,10 +217,20 @@ const AdminReconciliationPanel = ({ booking, reloadSignal, getStatusText, onChan
           )}
 
           {detail.booking.status === "pending" && (
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={cancelPending} onChange={(event) => { setCancelPending(event.target.checked); setConfirming(false); }} disabled={busy} />
-              Hủy đơn chờ khi đóng
-            </label>
+            <div className="text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={willCancel} onChange={(event) => { setCancelPending(event.target.checked); setConfirming(false); }} disabled={busy || cancelUnsafe} />
+                Hủy đơn chờ khi đóng
+              </label>
+              {cancelUnsafe && (
+                <div className="mt-1 text-red-700">
+                  <p>Không thể hủy đơn khi đóng đối soát; cần xử lý hủy và hoàn tiền riêng.</p>
+                  <ul className="list-disc pl-5">
+                    {cancelBlockReasons.map((text) => <li key={text}>{text}</li>)}
+                  </ul>
+                </div>
+              )}
+            </div>
           )}
 
           {needsVerification && (
@@ -224,17 +246,17 @@ const AdminReconciliationPanel = ({ booking, reloadSignal, getStatusText, onChan
 
           {confirming ? (
             <div role="group" aria-label="Xác nhận đóng đối soát" className="rounded-lg border-2 border-red-300 bg-red-50 p-3 space-y-2 text-sm">
-              <p>{cancelPending ? "Đơn sẽ bị HỦY và không thể mở lại. " : ""}Đóng đối soát không tự chuyển hay hoàn tiền.</p>
+              <p>{willCancel ? "Đơn sẽ bị HỦY và không thể mở lại. " : ""}Đóng đối soát không tự chuyển hay hoàn tiền.</p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={close} disabled={busy || !canClose} className="rounded bg-red-600 px-3 py-2 text-white disabled:opacity-50">
-                  {busy ? "Đang xử lý..." : cancelPending ? "Xác nhận: hủy đơn và đóng" : "Xác nhận: đóng đối soát"}
+                  {busy ? "Đang xử lý..." : willCancel ? "Xác nhận: hủy đơn và đóng" : "Xác nhận: đóng đối soát"}
                 </button>
                 <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="rounded border bg-white px-3 py-2">Quay lại</button>
               </div>
             </div>
           ) : (
             <button type="button" onClick={() => setConfirming(true)} disabled={!canClose} className="rounded bg-blue-600 px-3 py-2 text-sm text-white disabled:opacity-50">
-              {cancelPending ? "Hủy đơn và đóng đối soát" : "Đóng đối soát"}
+              {willCancel ? "Hủy đơn và đóng đối soát" : "Đóng đối soát"}
             </button>
           )}
         </>

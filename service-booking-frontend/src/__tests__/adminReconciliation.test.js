@@ -6,16 +6,16 @@ import BookingDetailModal from '../components/admin/BookingDetailModal';
 jest.mock('../api/axios', () => ({ get: jest.fn(), post: jest.fn(), patch: jest.fn() }));
 
 const booking = { _id: 'b1', status: 'confirmed', paymentStatus: 'paid', needsReview: true };
-const component = (rental = 0) => ({ unapplied: { remaining: rental }, total: {}, applied: {} });
+const component = (rental = 0, applied = 0) => ({ unapplied: { remaining: rental }, total: {}, applied: { collected: applied } });
 const event = (id, status) => ({ _id: id, orderId: `order-${id}`, amount: 500000, status, createdAt: '2026-12-01T00:00:00Z' });
 const unverified = { code: 'payment_unverified', message: 'Có lệnh chưa có kết quả.', requiresAdminVerification: true, details: { eventIds: ['e2'] } };
 const failed = { code: 'payment_failed_unverified', message: 'Có lệnh báo thất bại.', requiresAdminVerification: true, details: { eventIds: ['e1'] } };
 const stillPending = { code: 'booking_still_pending', message: 'Đơn vẫn đang chờ.' };
 
-const detail = ({ conditions = [], events = [], history = [], status = 'confirmed', needsReview = true, snapshot = 'snap-1', rental = 0, deposit = 0 } = {}) => ({
+const detail = ({ conditions = [], events = [], history = [], status = 'confirmed', needsReview = true, snapshot = 'snap-1', rental = 0, deposit = 0, paymentStatus = 'refunded', appliedRental = 0, appliedDeposit = 0 } = {}) => ({
   data: {
-    booking: { status, needsReview }, events, records: [], history, snapshot,
-    assessment: { conditions, money: { rental: component(rental), deposit: component(deposit) } }
+    booking: { status, needsReview, paymentStatus }, events, records: [], history, snapshot,
+    assessment: { conditions, money: { rental: component(rental, appliedRental), deposit: component(deposit, appliedDeposit) } }
   }
 });
 const httpError = (status, code, message) => Object.assign(new Error(message), { response: { status, data: { code, message } } });
@@ -122,6 +122,41 @@ test('a pending booking can only be closed by choosing to cancel it', async () =
   click('Xác nhận: hủy đơn và đóng');
   await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ message: 'Đã đóng đối soát và hủy đơn chờ.' })));
   expect(API.post.mock.calls[0][1].cancelPendingBooking).toBe(true);
+});
+
+test.each([
+  ['a paid status', { paymentStatus: 'paid' }, /đã thanh toán/],
+  ['applied rental money', { appliedRental: 500000 }, /Tiền thuê đã áp dụng vào đơn: 500\.000/],
+  ['applied deposit money', { appliedDeposit: 3000000 }, /Tiền thế chấp đã áp dụng vào đơn: 3\.000\.000/]
+])('pending cancellation is disabled and explained for %s', async (_, extra, text) => {
+  API.get.mockResolvedValue(detail({ status: 'pending', conditions: [stillPending], ...extra }));
+  show({ status: 'pending' });
+  await ready();
+  reason();
+  expect(screen.getByText(text)).toBeInTheDocument();
+  const checkbox = screen.getByLabelText('Hủy đơn chờ khi đóng');
+  expect(checkbox).toBeDisabled();
+  fireEvent.click(checkbox);
+  expect(checkbox).not.toBeChecked();
+  expect(screen.queryByRole('button', { name: 'Hủy đơn và đóng đối soát' })).not.toBeInTheDocument();
+  expect(button('Đóng đối soát')).toBeDisabled();
+  expect(API.post).not.toHaveBeenCalled();
+});
+
+test('a chosen cancellation is withdrawn when reloaded data makes it unsafe', async () => {
+  const pending = { status: 'pending', conditions: [stillPending] };
+  API.get.mockResolvedValueOnce(detail(pending)).mockResolvedValue(detail({ ...pending, snapshot: 'snap-2', appliedRental: 500000 }));
+  show({ status: 'pending' });
+  await ready();
+  reason();
+  fireEvent.click(screen.getByLabelText('Hủy đơn chờ khi đóng'));
+  click('Hủy đơn và đóng đối soát');
+  click('Tải lại đối soát');
+  await waitFor(() => expect(screen.getByLabelText('Hủy đơn chờ khi đóng')).toBeDisabled());
+  expect(screen.getByLabelText('Hủy đơn chờ khi đóng')).not.toBeChecked();
+  expect(screen.queryByRole('button', { name: /Xác nhận/ })).not.toBeInTheDocument();
+  expect(button('Đóng đối soát')).toBeDisabled();
+  expect(API.post).not.toHaveBeenCalled();
 });
 
 test('stale data: shows the server message, reloads and drops the previous ticks', async () => {
