@@ -140,8 +140,8 @@ export const closeReconciliation = async ({ bookingId, actorId, body, hooks = {}
     }
     if (cancelPending && (
       booking.paymentStatus === 'paid'
-      || money.rental.applied.total.collected > 0
-      || money.deposit.applied.total.collected > 0
+      || money.rental.applied.collected > 0
+      || money.deposit.applied.collected > 0
     )) {
       throw new ClosureError(409, 'pending_cancellation_unsafe', 'Booking pending vẫn có khoản tiền đã áp dụng; cần xử lý theo quy trình hủy và hoàn tiền riêng.');
     }

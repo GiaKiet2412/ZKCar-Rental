@@ -184,7 +184,8 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
 
     const before = await stored(b);
     assert.equal(before.status, 'pending');
-    assert.equal(before.paymentStatus, 'pending');
+    // Toàn bộ tiền đã thu đã hoàn xong nên sổ chuyển đơn sang 'refunded' (D2b.3).
+    assert.equal(before.paymentStatus, 'refunded');
     const res = await close(b, { cancelPendingBooking: true });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.resolution.result.outcome, 'cancelled');
@@ -192,7 +193,7 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     const after = await stored(b);
     assert.equal(after.status, 'cancelled');
     assert.equal(after.needsReview, false);
-    assert.equal(after.paymentStatus, 'pending');
+    assert.equal(after.paymentStatus, 'refunded');
     assert.equal(after.reviewResolutions.length, 1);
     assert.equal((await ProviderPaymentEvent.findById(event._id).lean()).status, 'reconciliation_required');
     const reservation = await CouponReservation.findOne({ booking: b._id }).lean();
@@ -207,6 +208,29 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     assert.equal(res.body.code, 'pending_cancellation_unsafe');
     await assertStillOpen(b);
   });
+
+  // paymentStatus không phải 'paid', nên chỉ còn điều kiện theo sổ thu chi chặn được.
+  for (const component of ['rental', 'deposit']) {
+    await t.test(`pending cancellation is rejected for applied ${component} on an unpaid booking`, async () => {
+      const { b } = await closable();
+      await patch(b, { status: 'pending', paymentStatus: 'pending' });
+      // closable() đã có sẵn tiền thuê áp dụng; bỏ đi khi kiểm tra riêng tiền thế chấp.
+      if (component === 'deposit') {
+        const applied = await ProviderPaymentEvent.findOne({ booking: b._id, status: 'settled' }).lean();
+        await BookingPaymentRecord.deleteMany({ providerEvent: applied._id });
+        await ProviderPaymentEvent.deleteOne({ _id: applied._id });
+        await insert(b, { component: 'deposit' });
+      }
+      const { money } = (await detail(b)).assessment;
+      assert.ok(money[component].applied.collected > 0);
+      assert.equal(money[component === 'rental' ? 'deposit' : 'rental'].applied.collected, 0);
+
+      const res = await close(b, { cancelPendingBooking: true });
+      assert.equal(res.body.code, 'pending_cancellation_unsafe', JSON.stringify(res.body));
+      await assertStillOpen(b);
+      assert.equal((await stored(b)).status, 'pending');
+    });
+  }
 
   for (const [code, apply] of Object.entries(BLOCKERS)) {
     await t.test(`refuses to close: ${code}`, async () => {
@@ -259,21 +283,24 @@ test('admin closes a reconciliation safely (MongoDB Replica Set)', { skip: !uri 
     assert.equal((await stored(b)).reviewResolutions.length, 1);
   });
 
-  await t.test('snapshot detects allocation and ledger-link changes even without timestamp changes', async () => {
-    const { b, duplicate } = await closable();
-    const body = await bodyFor(b);
-    const refund = await BookingPaymentRecord.findOne({ booking: b._id, type: 'refund' }).lean();
-    await ProviderPaymentEvent.collection.updateOne(
-      { _id: duplicate._id }, { $set: { allocation: { rental: 499999, deposit: 0 } } }
-    );
-    await BookingPaymentRecord.collection.updateOne(
-      { _id: refund._id },
-      { $set: { providerEvent: new mongoose.Types.ObjectId(), parentRecord: new mongoose.Types.ObjectId() } }
-    );
-    const res = await call('POST', `/${b._id}/reconciliation/close`, body);
-    assert.equal(res.body.code, 'state_changed');
-    await assertStillOpen(b);
-  });
+  // Mỗi trường hợp chỉ đổi đúng một field và không đổi updatedAt.
+  const tamper = (model, row, set) => model.collection.updateOne({ _id: row._id }, { $set: set });
+  const refundRow = (b) => BookingPaymentRecord.findOne({ booking: b._id, type: 'refund' }).lean();
+  const SNAPSHOT_FIELDS = {
+    'event allocation': ({ duplicate }) => tamper(ProviderPaymentEvent, duplicate, { allocation: { rental: 499999, deposit: 0 } }),
+    'record providerEvent': async ({ b }) => tamper(BookingPaymentRecord, await refundRow(b), { providerEvent: new mongoose.Types.ObjectId() }),
+    'record parentRecord': async ({ b }) => tamper(BookingPaymentRecord, await refundRow(b), { parentRecord: new mongoose.Types.ObjectId() })
+  };
+  for (const [field, change] of Object.entries(SNAPSHOT_FIELDS)) {
+    await t.test(`snapshot detects a changed ${field} without timestamp changes`, async () => {
+      const data = await closable();
+      const body = await bodyFor(data.b);
+      assert.equal((await change(data)).modifiedCount, 1);
+      const res = await call('POST', `/${data.b._id}/reconciliation/close`, body);
+      assert.equal(res.body.code, 'state_changed', JSON.stringify(res.body));
+      await assertStillOpen(data.b);
+    });
+  }
 
   await t.test('stale snapshot is rejected', async () => {
     const { b } = await closable();
