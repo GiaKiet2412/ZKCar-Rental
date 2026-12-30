@@ -3,8 +3,9 @@ import Booking from '../models/Booking.js';
 import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
 import { loadReconciliations } from '../services/booking/reconciliationQueries.js';
+import { ClosureError, closeReconciliation, snapshotToken, toHistoryEntry } from '../services/booking/reconciliationClosure.js';
 
-// Admin: xem đơn đang needsReview và lý do chưa thể đóng đối soát. Chỉ đọc.
+// Admin: xem đơn đang needsReview và lý do chưa thể đóng đối soát (chỉ đọc), và đóng đối soát.
 // Đọc trong một snapshot để đơn, giao dịch và sổ cùng thuộc một thời điểm.
 const readSnapshot = async (task) => {
   const session = await mongoose.startSession();
@@ -93,15 +94,19 @@ export const getReconciliation = async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Mã đơn không hợp lệ' });
     const body = await readSnapshot(async (session) => {
-      const booking = await Booking.findById(req.params.id).session(session).lean();
+      const booking = await Booking.findById(req.params.id).select('+reviewResolutions').session(session).lean();
       if (!booking) return null;
-      const [{ events, records, assessment }] = await loadReconciliations([booking], session);
+      const [data] = await loadReconciliations([booking], session);
+      const { events, records, assessment } = data;
       const describe = await describeBookings([booking], session);
       return {
         booking: describe(booking),
         events: events.map((event) => only(event, EVENT_FIELDS)),
         records: records.map((record) => only(record, RECORD_FIELDS)),
-        assessment
+        assessment,
+        // Gửi lại nguyên giá trị này khi đóng đối soát.
+        snapshot: snapshotToken(data),
+        history: (booking.reviewResolutions || []).map(toHistoryEntry)
       };
     });
     if (!body) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn đặt xe' });
@@ -109,5 +114,23 @@ export const getReconciliation = async (req, res) => {
   } catch (error) {
     console.error('Error getting reconciliation:', error);
     return res.status(500).json({ success: false, message: 'Lỗi khi tải thông tin đối soát' });
+  }
+};
+
+export const closeBookingReconciliation = async (req, res) => {
+  try {
+    const result = await closeReconciliation({ bookingId: req.params.id, actorId: req.user._id, body: req.body });
+    return res.json({
+      success: true,
+      alreadyClosed: result.alreadyClosed,
+      needsReview: result.needsReview,
+      resolution: toHistoryEntry(result.resolution)
+    });
+  } catch (error) {
+    if (error instanceof ClosureError) {
+      return res.status(error.status).json({ success: false, code: error.code, message: error.message, ...error.details });
+    }
+    console.error('Error closing reconciliation:', error);
+    return res.status(500).json({ success: false, message: 'Lỗi khi đóng đối soát' });
   }
 };

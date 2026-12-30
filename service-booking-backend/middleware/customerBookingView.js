@@ -3,7 +3,7 @@ import { hasUnrecordedPayment } from '../services/payment/bookingLedger.js';
 
 // Lọc mọi đơn đặt xe trước khi trả cho khách: bỏ ghi chú và danh tính nội bộ của Admin, bỏ thông tin tài khoản
 // thừa, và không báo "đã hoàn tiền" khi mới hoàn một phần. Dữ liệu trong DB không đổi.
-const INTERNAL_FIELDS = ['statusCorrections', 'handedOverBy', 'returnedBy', 'reviewReason'];
+const INTERNAL_FIELDS = ['statusCorrections', 'handedOverBy', 'returnedBy', 'reviewReason', 'reviewResolutions'];
 const CUSTOMER_CANCELLATION_FIELDS = ['cause', 'at', 'feePercent', 'rentalContractAmount', 'policyFee', 'cancellationFee', 'refundTotal'];
 const CUSTOMER_USER_FIELDS = ['_id', 'name', 'email', 'phone'];
 

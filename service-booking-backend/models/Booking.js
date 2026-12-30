@@ -130,6 +130,31 @@ const bookingSchema = new mongoose.Schema({
   // Đơn cần admin xem xét (ví dụ: khách đã thanh toán nhưng xe đã có người đặt trùng giờ)
   needsReview: { type: Boolean, default: false },
   reviewReason: { type: String },
+  // Lịch sử đóng đối soát, chỉ ghi thêm. select: false để không truy vấn nào vô tình trả ra ngoài.
+  reviewResolutions: {
+    type: [new mongoose.Schema({
+      key: { type: String, required: true },
+      requestHash: { type: String, required: true },
+      by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      at: { type: Date, required: true },
+      reason: { type: String, required: true },
+      reviewReason: String,
+      verification: {
+        type: new mongoose.Schema({
+          by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+          at: Date,
+          reason: String,
+          eventIds: [String]
+        }, { _id: false }),
+        default: undefined
+      },
+      snapshotToken: String,
+      snapshot: mongoose.Schema.Types.Mixed,
+      result: mongoose.Schema.Types.Mixed
+    }, { _id: false })],
+    default: undefined,
+    select: false
+  },
   
   notes: { type: String },
   
