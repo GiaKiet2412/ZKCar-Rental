@@ -6,6 +6,7 @@ import { computePaymentAllocation, getBalanceBlockReason, planBalancePayment } f
 import { findUnappliedEventIds } from '../services/booking/unappliedMoney.js';
 import { getOrderPurpose, purposeQuery } from '../services/payment/orderPurpose.js';
 import { isMockPaymentEnabled, buildMockPaymentUrl } from '../services/mockPayment.js';
+import { getPaymentWindow } from '../services/payment/vnpayTime.js';
 
 const BALANCE_ERRORS = {
   needs_review: { status: 409, message: 'Đơn này đang chờ nhân viên xử lý. Vui lòng không thanh toán thêm, chúng tôi sẽ liên hệ với bạn.' },
@@ -21,6 +22,12 @@ const rejectEndedRental = (res) => res.status(400).json({
   message: 'Đã đến hoặc quá thời gian trả xe nên không thể thanh toán trực tuyến cho đơn này. Vui lòng liên hệ với chúng tôi.'
 });
 
+// D3b.6: hạn link do server tính theo giờ trả xe; còn chưa tới một giây thì không tạo được link hợp lệ.
+const rejectTooLate = (res) => res.status(400).json({
+  success: false,
+  message: 'Đã sát thời gian trả xe nên không thể tạo thanh toán trực tuyến cho đơn này. Vui lòng liên hệ với chúng tôi.'
+});
+
 // Khách trả phần còn lại (tiền thuê còn thiếu + tiền thế chấp còn thiếu) cho đơn đã xác nhận.
 // Số tiền do server tính từ sổ thu chi; không sửa số liệu của đơn cho tới khi giao dịch được chốt.
 const createBalancePaymentUrl = async (req, res, booking) => {
@@ -34,6 +41,8 @@ const createBalancePaymentUrl = async (req, res, booking) => {
   const plan = planBalancePayment(booking, records, await findUnappliedEventIds(booking._id));
   if (!plan.ok) return reject(plan.code);
   if (hasRentalEnded(booking)) return rejectEndedRental(res);
+  const window = getPaymentWindow(booking.returnDate);
+  if (!window) return rejectTooLate(res);
   if (amount !== undefined && amount !== null && Number(amount) !== plan.amount) {
     return res.status(400).json({ success: false, message: 'Số tiền thanh toán không khớp với phần còn lại của đơn' });
   }
@@ -43,7 +52,7 @@ const createBalancePaymentUrl = async (req, res, booking) => {
   const orderInfo = `Thanh toan phan con lai ${bookingId}`;
   const paymentUrl = isMockPaymentEnabled()
     ? buildMockPaymentUrl({ clientUrl: process.env.CLIENT_URL, bookingId, orderId, amount: plan.amount })
-    : vnpayService.createPaymentUrl(req, orderId, plan.amount, orderInfo, bankCode);
+    : vnpayService.createPaymentUrl(req, orderId, plan.amount, orderInfo, bankCode, window);
   await registerVnpayOrder({ booking, orderId, amount: plan.amount, allocation: plan.allocation, purpose: 'balance' });
 
   return res.json({ success: true, paymentUrl, orderId, amount: plan.amount, allocation: plan.allocation });
@@ -73,6 +82,8 @@ export const createPaymentUrl = async (req, res) => {
     }
 
     if (hasRentalEnded(booking)) return rejectEndedRental(res);
+    const window = getPaymentWindow(booking.returnDate);
+    if (!window) return rejectTooLate(res);
 
     // The payable amount comes from the stored booking, never from the client.
     const normalizedPaymentType = paymentType === 'full' ? 'full' : 'hold';
@@ -90,7 +101,7 @@ export const createPaymentUrl = async (req, res) => {
     const orderInfo = `Thanh toan thue xe ${bookingId}`;
     const paymentUrl = isMockPaymentEnabled()
       ? buildMockPaymentUrl({ clientUrl: process.env.CLIENT_URL, bookingId, orderId, amount: numericAmount })
-      : vnpayService.createPaymentUrl(req, orderId, numericAmount, orderInfo, bankCode);
+      : vnpayService.createPaymentUrl(req, orderId, numericAmount, orderInfo, bankCode, window);
 
     // Chưa ghi gì lên Booking: các trường tiền chỉ được cập nhật khi thanh toán thành công (xem vnpayCallbackService).
     // Lệnh thanh toán và cách chia tiền được lưu trong ProviderPaymentEvent.
