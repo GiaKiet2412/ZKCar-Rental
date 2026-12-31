@@ -14,6 +14,13 @@ const BALANCE_ERRORS = {
   nothing_due: { status: 400, message: 'Đơn này không còn khoản nào cần thanh toán.' }
 };
 
+// D3b.5: từ đúng thời điểm trả xe trở đi không tạo lệnh mới, vì tiền trả lúc này không được chốt vào đơn (D3b.4).
+const hasRentalEnded = (booking) => booking.returnDate <= new Date();
+const rejectEndedRental = (res) => res.status(400).json({
+  success: false,
+  message: 'Đã đến hoặc quá thời gian trả xe nên không thể thanh toán trực tuyến cho đơn này. Vui lòng liên hệ với chúng tôi.'
+});
+
 // Khách trả phần còn lại (tiền thuê còn thiếu + tiền thế chấp còn thiếu) cho đơn đã xác nhận.
 // Số tiền do server tính từ sổ thu chi; không sửa số liệu của đơn cho tới khi giao dịch được chốt.
 const createBalancePaymentUrl = async (req, res, booking) => {
@@ -26,6 +33,7 @@ const createBalancePaymentUrl = async (req, res, booking) => {
   const records = await BookingPaymentRecord.find({ booking: booking._id }).lean();
   const plan = planBalancePayment(booking, records, await findUnappliedEventIds(booking._id));
   if (!plan.ok) return reject(plan.code);
+  if (hasRentalEnded(booking)) return rejectEndedRental(res);
   if (amount !== undefined && amount !== null && Number(amount) !== plan.amount) {
     return res.status(400).json({ success: false, message: 'Số tiền thanh toán không khớp với phần còn lại của đơn' });
   }
@@ -63,6 +71,8 @@ export const createPaymentUrl = async (req, res) => {
         message: 'Đơn này đang chờ nhân viên xử lý (đã nhận thanh toán nhưng chưa thể xác nhận). Vui lòng không thanh toán lại, chúng tôi sẽ liên hệ với bạn.'
       });
     }
+
+    if (hasRentalEnded(booking)) return rejectEndedRental(res);
 
     // The payable amount comes from the stored booking, never from the client.
     const normalizedPaymentType = paymentType === 'full' ? 'full' : 'hold';
