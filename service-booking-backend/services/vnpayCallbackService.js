@@ -361,6 +361,11 @@ export const processVnpayCallback = async ({
       providerPaidAt: parseVnpayDate(payDate) || new Date()
     } }
   );
+  // Hai callback có thể cùng qua bước kiểm tra phía trên; chỉ mã giao dịch đã được lưu mới được đi tiếp.
+  const stored = await ProviderPaymentEvent.findById(event._id).select('transactionNo').lean();
+  if (stored?.transactionNo !== transactionNo) {
+    throw new Error('VNPay order was reported with conflicting transaction numbers');
+  }
 
   const settlement = await settleReceivedEvent(event._id);
 
