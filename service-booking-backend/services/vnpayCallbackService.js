@@ -67,6 +67,9 @@ const markNeedsReview = (bookingId, reason, session) => Booking.updateOne(
   { session }
 );
 
+// Đã qua ngày trả xe: không khoản nào còn được chốt vào đơn, dù do callback hay phục hồi kích hoạt.
+const hasRentalEnded = (booking) => booking.returnDate <= new Date();
+
 // Khách trả phần còn lại cho đơn đã xác nhận: ghi sổ và cập nhật số liệu hiển thị, không xác nhận lại đơn,
 // không dùng lại mã giảm giá, không gửi lại email xác nhận. Nếu đơn không còn ở trạng thái nhận được khoản này
 // hoặc khoản trả vượt phần còn thiếu thì tiền vẫn được ghi sổ (tiền thật đã về) và đơn chuyển sang đối soát.
@@ -80,6 +83,8 @@ const settleBalancePayment = async ({ current, currentEvent, bookingId, session 
     reason = 'booking_not_payable';
   } else if (allocation.rental > summary.rental.outstanding || allocation.deposit > summary.deposit.outstanding) {
     reason = 'booking_paid_by_another_transaction';
+  } else if (hasRentalEnded(current)) {
+    reason = 'booking_not_payable';
   }
 
   if (reason) {
@@ -189,8 +194,8 @@ const applySettlement = async ({ eventId, refundPolicy, recovery, session }) => 
     return { outcome: 'reconciliation_required', newlySettled: false };
   }
 
-  // Chỉ khi phục hồi: chuyến đã qua thì không tự xác nhận đơn, giữ tiền để Admin đối soát.
-  if (recovery && current.returnDate <= new Date()) {
+  // Chuyến đã qua thì không tự xác nhận đơn, giữ tiền để Admin đối soát.
+  if (hasRentalEnded(current)) {
     currentEvent.status = 'reconciliation_required';
     currentEvent.reconciliationReason = 'booking_not_payable';
     await currentEvent.save({ session });
@@ -348,8 +353,9 @@ export const processVnpayCallback = async ({
     throw new Error('VNPay order was reported with conflicting transaction numbers');
   }
 
+  // Bằng chứng callback chỉ ghi một lần: lần gửi lại không thay ngân hàng hay giờ trả đã lưu.
   await ProviderPaymentEvent.updateOne(
-    { _id: event._id, status: { $nin: ['settled', 'reconciliation_required'] } },
+    { _id: event._id, status: { $nin: ['received', 'settled', 'reconciliation_required'] } },
     { $set: {
       responseCode, transactionNo, bankCode, status: 'received',
       providerPaidAt: parseVnpayDate(payDate) || new Date()

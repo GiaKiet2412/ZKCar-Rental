@@ -190,6 +190,86 @@ test('recovering a confirmed VNPay callback that never settled (MongoDB Replica 
     });
   }
 
+  const ENDED = () => ({ pickupDate: new Date(Date.now() - 2 * DAY), returnDate: new Date(Date.now() - DAY) });
+  // Đơn đã trả giữ chỗ, có lệnh trả phần còn lại chưa chốt, rồi mới qua ngày trả xe.
+  const endedOrder = async (purpose) => {
+    const b = await makeBooking();
+    if (purpose === 'balance') await processVnpayCallback(callbackOf(await register(b)));
+    const event = await register(b, purpose === 'balance' ? { rental: 1500000, deposit: 3000000, purpose } : {});
+    await Booking.updateOne({ _id: b._id }, { $set: ENDED() });
+    return { b, event };
+  };
+  const assertHeldOnce = async (b, event, before) => {
+    const after = await reload(b);
+    assert.deepEqual(
+      [after.status, after.paymentStatus, after.paidAmount, after.remainingAmount, after.vnpayTransactionNo],
+      [before.status, before.paymentStatus, before.paidAmount, before.remainingAmount, before.vnpayTransactionNo]
+    );
+    assert.deepEqual([after.needsReview, after.reviewReason], [true, 'booking_not_payable']);
+    const stored = await eventOf(event);
+    assert.deepEqual([stored.status, stored.reconciliationReason], ['reconciliation_required', 'booking_not_payable']);
+    assert.equal(stored.transactionNo, `TX-${event.orderId}`);
+    const own = (await rows(b)).filter((row) => String(row.providerEvent) === String(event._id));
+    assert.deepEqual(
+      own.map((row) => `${row.type}:${row.component}:${row.amount}`).sort(),
+      ['rental', 'deposit'].filter((component) => event.allocation[component] > 0)
+        .map((component) => `payment:${component}:${event.allocation[component]}`).sort()
+    );
+    const { assessment } = (await call('GET', `/${b._id}/reconciliation`)).body;
+    assert.equal(assessment.money.rental.unapplied.remaining, event.allocation.rental);
+    assert.equal(assessment.money.deposit.unapplied.remaining, event.allocation.deposit);
+  };
+
+  for (const purpose of ['checkout', 'balance']) {
+    await t.test(`${purpose} callback arriving after the return date is held, once`, async () => {
+      const { b, event } = await endedOrder(purpose);
+      const before = await reload(b);
+      assert.equal((await processVnpayCallback(callbackOf(event))).outcome, 'reconciliation_required');
+      assert.equal((await processVnpayCallback(callbackOf(event))).outcome, 'reconciliation_required');
+      await assertHeldOnce(b, event, before);
+    });
+
+    await t.test(`${purpose} recovery after the return date is held, once`, async () => {
+      const { b, event } = await endedOrder(purpose);
+      const stranded = await strand(event);
+      const before = await reload(b);
+      const res = await recover(stranded);
+      assert.deepEqual([res.body.outcome, res.body.reconciliationReason], ['reconciliation_required', 'booking_not_payable'], JSON.stringify(res.body));
+      assert.equal((await recover(stranded)).body.alreadyProcessed, true);
+      await assertHeldOnce(b, stranded, before);
+      assert.deepEqual(evidence(await eventOf(event)), evidence(stranded));
+    });
+
+    await t.test(`${purpose}: concurrent callback and recovery after the return date record the money once`, async () => {
+      for (let round = 0; round < 5; round += 1) {
+        const { b, event } = await endedOrder(purpose);
+        const stranded = await strand(event);
+        const before = await reload(b);
+        const [res, delivered] = await Promise.all([recover(stranded), processVnpayCallback(callbackOf(event))]);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(delivered.outcome, 'reconciliation_required');
+        await assertHeldOnce(b, stranded, before);
+        assert.deepEqual(evidence(await eventOf(event)), evidence(stranded));
+      }
+    });
+  }
+
+  await t.test('a redelivered callback does not rewrite the stored evidence', async () => {
+    const { event } = await stuck();
+    await processVnpayCallback({ ...callbackOf(event), bankCode: 'OTHER', payDate: undefined });
+    assert.equal((await eventOf(event)).status, 'settled');
+    assert.deepEqual(evidence(await eventOf(event)), evidence(event));
+  });
+
+  await t.test('a payment applied before the return date stays applied when redelivered later', async () => {
+    const b = await makeBooking();
+    const event = await register(b);
+    await processVnpayCallback(callbackOf(event));
+    await Booking.updateOne({ _id: b._id }, { $set: ENDED() });
+    assert.equal((await processVnpayCallback(callbackOf(event))).outcome, 'already_settled');
+    assert.deepEqual([(await reload(b)).status, (await reload(b)).needsReview, (await rows(b)).length], ['confirmed', false, 1]);
+  });
+
   await t.test('after recovery into reconciliation the existing refund and closure flow still works', async () => {
     const { b, event } = await stuck({ pickupDate: new Date(Date.now() - 2 * DAY), returnDate: new Date(Date.now() - DAY) });
     await recover(event);
