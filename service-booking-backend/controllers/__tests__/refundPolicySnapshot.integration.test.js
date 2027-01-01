@@ -12,10 +12,16 @@ import Vehicle from '../../models/Vehicle.js';
 import { processVnpayCallback, registerVnpayOrder } from '../../services/vnpayCallbackService.js';
 
 process.env.JWT_SECRET ||= 'test-jwt-secret';
+process.env.PAYMENT_PROVIDER = 'mock';
+process.env.CLIENT_URL ||= 'http://localhost:3000';
+process.env.VNP_TMN_CODE ||= 'TESTCODE';
+process.env.VNP_HASH_SECRET ||= 'test-secret';
 const { default: bookingRoutes } = await import('../../routes/bookingRoutes.js');
+const { createPaymentUrl } = await import('../paymentController.js');
+const { completeMockPayment } = await import('../mockPaymentController.js');
 
-// D3b.7. Quy tắc hiện hành: chính sách được chốt vào đơn khi khoản thanh toán đầu tiên được CHỐT (settlement),
-// không phải lúc tạo lệnh hay lúc khách trả tiền. Đổi quy tắc này cần chủ dự án duyệt.
+// D3b.7. Đơn nhận chính sách của lệnh thanh toán đầu tiên được chốt, ghi lại lúc TẠO LỆNH.
+// paidAt là giờ trả theo cổng, dù callback đến muộn hay Admin phục hồi.
 // Requires a MongoDB Replica Set: MONGODB_REPLICA_SET_TEST_URI.
 const uri = process.env.MONGODB_REPLICA_SET_TEST_URI;
 const DAY = 24 * 60 * 60 * 1000;
@@ -70,7 +76,7 @@ test('refund policy snapshot across late callbacks, recovery and policy updates 
   const makeBooking = () => Booking.create({
     vehicle: new mongoose.Types.ObjectId(),
     pickupDate: new Date(Date.now() + 100 * DAY), returnDate: new Date(Date.now() + 101 * DAY),
-    originalAmount: 2000000, finalAmount: 2000000, depositAmount: 3000000
+    originalAmount: 2000000, finalAmount: 2000000, depositAmount: 3000000, holdFee: 500000
   });
   const register = async (b, { rental = 500000, deposit = 0, purpose } = {}) => registerVnpayOrder({
     booking: await Booking.findById(b._id), orderId: `${b._id}_${++n}`, amount: rental + deposit,
@@ -89,30 +95,35 @@ test('refund policy snapshot across late callbacks, recovery and policy updates 
     { reason: 'đã đối chiếu trên cổng' });
   const reload = (b) => Booking.findById(b._id).lean();
   const snapshotOf = async (b) => (await reload(b)).refundPolicySnapshot;
+  const paidAtOf = async (b) => (await reload(b)).paidAt.toISOString();
+  const storedEvent = (event) => ProviderPaymentEvent.findById(event._id).lean();
+  // Lệnh tạo trước D3b.7.
+  const dropOrderPolicy = (event) => ProviderPaymentEvent.updateOne({ _id: event._id }, { $unset: { refundPolicySnapshot: 1 } });
   const previewOf = async (b) => (await call('GET', `/${b._id}/refund-preview`)).body.preview;
 
-  await t.test('a late first callback takes the policy in force at settlement, not at order creation', async () => {
+  await t.test('a late first callback keeps the policy of the order and the provider payment time', async () => {
     await setPolicy(A);
     const b = await makeBooking();
     const event = await register(b);
     assert.equal(await snapshotOf(b), undefined);
     await setPolicy(B);
     assert.equal((await processVnpayCallback(callbackOf(event))).outcome, 'settled');
-    assert.deepEqual(await snapshotOf(b), B);
+    assert.deepEqual(await snapshotOf(b), A);
+    assert.equal(await paidAtOf(b), PAID_AT.toISOString());
   });
 
-  await t.test('recovery takes the policy in force at recovery, while paidAt stays the provider time', async () => {
+  await t.test('recovery keeps the policy of the order and the provider payment time', async () => {
     await setPolicy(A);
     const b = await makeBooking();
     const event = await register(b);
     await strand(event);
     await setPolicy(B);
     assert.equal((await recover(event)).body.outcome, 'settled');
-    assert.deepEqual(await snapshotOf(b), B);
-    assert.equal((await reload(b)).paidAt.toISOString(), PAID_AT.toISOString());
+    assert.deepEqual(await snapshotOf(b), A);
+    assert.equal(await paidAtOf(b), PAID_AT.toISOString());
   });
 
-  await t.test('a failed settlement stores no policy; the resent callback takes the policy in force then', async () => {
+  await t.test('a failed settlement stores nothing on the booking; the resent callback uses the order policy and payment time', async () => {
     await setPolicy(A);
     const b = await makeBooking();
     const event = await register(b);
@@ -122,7 +133,8 @@ test('refund policy snapshot across late callbacks, recovery and policy updates 
     await setPolicy(B);
     await Booking.collection.updateOne({ _id: b._id }, { $set: { originalAmount: 2000000 } });
     assert.equal((await processVnpayCallback(callbackOf(event))).outcome, 'settled');
-    assert.deepEqual(await snapshotOf(b), B);
+    assert.deepEqual(await snapshotOf(b), A);
+    assert.equal(await paidAtOf(b), PAID_AT.toISOString());
   });
 
   for (const path of ['callback', 'recovery']) {
@@ -149,8 +161,9 @@ test('refund policy snapshot across late callbacks, recovery and policy updates 
       await setPolicy(A);
       const b = await makeBooking();
       await processVnpayCallback(callbackOf(await register(b)));
-      const event = await register(b, BALANCE);
       await setPolicy(B);
+      const event = await register(b, BALANCE);
+      assert.equal((await storedEvent(event)).refundPolicySnapshot, undefined);
       if (path === 'callback') await processVnpayCallback(callbackOf(event));
       else {
         await strand(event);
@@ -165,9 +178,9 @@ test('refund policy snapshot across late callbacks, recovery and policy updates 
     await setPolicy(A);
     const b = await makeBooking();
     const first = await register(b);
+    await setPolicy(B);
     const second = await register(b);
     await processVnpayCallback(callbackOf(first));
-    await setPolicy(B);
     assert.equal((await processVnpayCallback(callbackOf(second))).outcome, 'reconciliation_required');
     assert.deepEqual(await snapshotOf(b), A);
   });
@@ -197,6 +210,86 @@ test('refund policy snapshot across late callbacks, recovery and policy updates 
     }
   });
 
+  await t.test('the order that is settled first decides, whichever order was created first', async () => {
+    for (const [paidOrder, expected] of [[0, A], [1, B]]) {
+      await setPolicy(A);
+      const b = await makeBooking();
+      const first = await register(b);
+      await setPolicy(B);
+      const second = await register(b);
+      await setPolicy(C);
+      await processVnpayCallback(callbackOf([first, second][paidOrder]));
+      assert.deepEqual(await snapshotOf(b), expected);
+    }
+  });
+
+  for (const path of ['callback', 'recovery']) {
+    await t.test(`an order without a stored policy settled by ${path} keeps the previous behaviour`, async () => {
+      await setPolicy(A);
+      const b = await makeBooking();
+      const event = await register(b);
+      await dropOrderPolicy(event);
+      await setPolicy(B);
+      if (path === 'callback') await processVnpayCallback(callbackOf(event));
+      else {
+        await strand(event);
+        await recover(event);
+      }
+      assert.deepEqual(await snapshotOf(b), B);
+      assert.equal(await paidAtOf(b), PAID_AT.toISOString());
+    });
+  }
+
+  await t.test('a missing or invalid payDate falls back to the time the first callback arrived', async () => {
+    for (const payDate of [undefined, '', 'not-a-date', '20260231070000', '20261201246060']) {
+      const b = await makeBooking();
+      const event = await register(b);
+      const before = Date.now();
+      await processVnpayCallback({ ...callbackOf(event), payDate });
+      const paidAt = (await reload(b)).paidAt.getTime();
+      assert.ok(paidAt >= before && paidAt <= Date.now(), `${payDate}: ${paidAt}`);
+      assert.equal(paidAt, (await storedEvent(event)).providerPaidAt.getTime());
+    }
+  });
+
+  await t.test('a received event without a provider time is paid at recovery time', async () => {
+    const b = await makeBooking();
+    const event = await register(b);
+    await strand(event);
+    await ProviderPaymentEvent.updateOne({ _id: event._id }, { $unset: { providerPaidAt: 1 } });
+    const before = Date.now();
+    await recover(event);
+    assert.ok((await reload(b)).paidAt.getTime() >= before);
+  });
+
+  await t.test('the mock gateway locks the policy when the order is created through the API', async () => {
+    const invoke = async (handler, body) => {
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; return this; } };
+      await handler({ body, headers: {} }, res);
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      return res.body;
+    };
+    const order = async (b, paymentType) => {
+      const { orderId } = await invoke(createPaymentUrl, { bookingId: String(b._id), paymentType });
+      return ProviderPaymentEvent.findOne({ orderId }).lean();
+    };
+    const pay = (event) => invoke(completeMockPayment, {
+      orderId: event.orderId, step: 'pay', otp: '123456',
+      card: { bankCode: 'NCB', number: '9704000000000018', holderName: 'NGUYEN VAN A', issueDate: '07/15' }
+    });
+    await setPolicy(A);
+    const b = await makeBooking();
+    const checkout = await order(b, 'hold');
+    assert.deepEqual(checkout.refundPolicySnapshot, A);
+    await setPolicy(B);
+    assert.equal((await pay(checkout)).outcome, 'settled');
+    const balance = await order(b, 'balance');
+    assert.equal(balance.refundPolicySnapshot, undefined);
+    assert.equal((await pay(balance)).outcome, 'settled');
+    assert.deepEqual(await snapshotOf(b), A);
+    assert.equal(await paidAtOf(b), (await storedEvent(checkout)).providerPaidAt.toISOString());
+  });
+
   await t.test('money held for reconciliation stores no policy', async () => {
     await setPolicy(A);
     const b = await makeBooking();
@@ -215,7 +308,7 @@ test('refund policy snapshot across late callbacks, recovery and policy updates 
       await strand(event);
       await Promise.all([setPolicy(B), recover(event), processVnpayCallback(callbackOf(event))]);
       const settled = await snapshotOf(b);
-      assert.ok([A, B].some((value) => JSON.stringify(value) === JSON.stringify(settled)), JSON.stringify(settled));
+      assert.deepEqual(settled, A);
       await setPolicy(C);
       await processVnpayCallback(callbackOf(event));
       await recover(event);

@@ -23,6 +23,9 @@ const providerPaymentEventSchema = new mongoose.Schema({
     rental: { type: Number, min: 0 },
     deposit: { type: Number, min: 0 }
   },
+  // Chính sách hoàn tiền tại lúc tạo lệnh checkout (D3b.7), được chép vào đơn khi khoản đầu tiên được chốt.
+  // Lệnh balance và lệnh tạo trước D3b.7 không có trường này.
+  refundPolicySnapshot: { type: mongoose.Schema.Types.Mixed },
   transactionNo: { type: String },
   bankCode: { type: String },
   responseCode: { type: String },

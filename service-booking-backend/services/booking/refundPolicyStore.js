@@ -9,7 +9,7 @@ export const getActiveRefundPolicy = async () => {
   return checked.ok ? { source: 'configured', ...checked.policy, updatedAt: stored.updatedAt } : null;
 };
 
-// Đơn giữ chính sách được lưu lúc khoản thanh toán đầu tiên được chốt. Đơn cũ (thanh toán trước D2b.3, hoặc lúc đó
+// Đơn giữ chính sách của lệnh thanh toán đầu tiên được chốt, ghi lại từ lúc tạo lệnh (D3b.7). Đơn cũ (thanh toán trước D2b.3, hoặc lúc đó
 // chính sách đang lưu bị hỏng) dùng cố định giá trị khởi tạo, nên Admin đổi cấu hình không ảnh hưởng đơn đã trả tiền.
 export const getBookingRefundPolicy = (booking) => {
   if (!booking.refundPolicySnapshot) return { source: 'legacy_default', ...DEFAULT_REFUND_POLICY };
@@ -17,7 +17,7 @@ export const getBookingRefundPolicy = (booking) => {
   return checked.ok ? { source: 'booking', ...checked.policy } : null;
 };
 
-// Bản lưu vào đơn khi thanh toán. Chính sách đang lưu bị hỏng thì lưu giá trị khởi tạo, không chặn việc chốt thanh toán.
+// Bản lưu vào lệnh thanh toán. Chính sách đang lưu bị hỏng thì lưu giá trị khởi tạo, không chặn việc thanh toán.
 export const getRefundPolicySnapshot = async () => {
   const active = await getActiveRefundPolicy();
   const { source, updatedAt, ...policy } = active || DEFAULT_REFUND_POLICY;
