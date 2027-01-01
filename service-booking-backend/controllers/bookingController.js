@@ -265,7 +265,11 @@ export const createBooking = async (req, res) => {
         finalDiscountAmount = discount.discountValue;
       }
 
-      finalDiscountAmount = Math.round(finalDiscountAmount);
+      // Số tiền giảm nằm trong khoảng [0, tổng tiền trước giảm] để finalAmount không bao giờ âm.
+      const amountBeforeDiscount = Math.round(
+        originalAmount + (insuranceFee || 0) + (deliveryFee || 0) + (VAT || 0)
+      );
+      finalDiscountAmount = Math.max(0, Math.min(Math.round(finalDiscountAmount), amountBeforeDiscount));
 
       discountInfo = {
         code: discount.code,
