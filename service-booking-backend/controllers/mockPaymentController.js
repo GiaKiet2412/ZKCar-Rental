@@ -1,3 +1,4 @@
+import Booking from '../models/Booking.js';
 import ProviderPaymentEvent from '../models/ProviderPaymentEvent.js';
 import { processVnpayCallback } from '../services/vnpayCallbackService.js';
 import {
@@ -5,6 +6,7 @@ import {
   buildMockRedirect,
   checkMockOtp,
   evaluateMockCard,
+  isMockOrderExpired,
   isMockPaymentEnabled,
 } from '../services/mockPayment.js';
 
@@ -13,6 +15,7 @@ const STEPS = ['card', 'pay', 'cancel'];
 // POST /api/payment/mock/complete
 // Simulated bank gateway, only available when PAYMENT_PROVIDER=mock. Body: { orderId, step, card?, otp? }
 //   step "card":   validates the card form (no state change)
+// "card" and "pay" are refused once the order has expired; nothing is changed in that case.
 //   step "pay":    validates the card and the OTP, then records a successful payment
 //   step "cancel": records a cancelled payment
 // The route is protected by requireBookingAccess (booking owner, guest access token or admin). The amount
@@ -39,14 +42,24 @@ export const completeMockPayment = async (req, res) => {
         if (!otpCheck.ok) {
           return res.status(400).json({ success: false, code: otpCheck.code, message: otpCheck.message });
         }
-      } else {
-        return res.json({ success: true, cardOk: true });
       }
     }
 
     const event = await ProviderPaymentEvent.findOne({ provider: 'vnpay', orderId });
     if (!event) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy giao dịch thanh toán' });
+    }
+
+    if (step !== 'cancel') {
+      const booking = await Booking.findById(event.booking).select('returnDate').lean();
+      if (isMockOrderExpired({ event, returnDate: booking?.returnDate })) {
+        return res.status(410).json({
+          success: false,
+          code: 'payment_expired',
+          message: 'Liên kết thanh toán đã hết hạn. Vui lòng quay lại đơn đặt xe và tạo thanh toán mới.',
+        });
+      }
+      if (step === 'card') return res.json({ success: true, cardOk: true });
     }
 
     const result = step === 'pay' ? 'success' : 'cancel';

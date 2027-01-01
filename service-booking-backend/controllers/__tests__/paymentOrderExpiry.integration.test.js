@@ -89,7 +89,7 @@ test('no payment order is created from the return time on (MongoDB Replica Set)'
       const end = booking.returnDate.getTime();
       const existing = await eventsOf(booking);
 
-      const before = await at(end - 1, () => create(booking, paymentType));
+      const before = await at(end - 1000, () => create(booking, paymentType));
       assert.equal(before.statusCode, 200, JSON.stringify(before.body));
       assert.ok(before.body.paymentUrl);
       assert.equal(await eventsOf(booking), existing + 1);

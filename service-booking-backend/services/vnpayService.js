@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import querystring from 'qs';
 import config from '../config.js';
-import { formatVnpayDate } from './payment/vnpayTime.js';
+import { formatVnpayDate, getPaymentWindow } from './payment/vnpayTime.js';
 
 class VNPayService {
   constructor() {
@@ -19,10 +19,9 @@ class VNPayService {
   /**
    * Tạo URL thanh toán VNPay
    */
-  createPaymentUrl(req, orderId, amount, orderInfo, bankCode = '') {
+  createPaymentUrl(req, orderId, amount, orderInfo, bankCode = '', window = getPaymentWindow()) {
     try {
-      const date = new Date();
-      const createDate = formatVnpayDate(date);
+      const createDate = formatVnpayDate(window.createdAt);
       
       const ipAddr = req.headers['x-forwarded-for'] || 
                      req.connection.remoteAddress || 
@@ -41,7 +40,8 @@ class VNPayService {
         vnp_Amount: amount * 100,
         vnp_ReturnUrl: this.vnp_ReturnUrl,
         vnp_IpAddr: ipAddr,
-        vnp_CreateDate: createDate
+        vnp_CreateDate: createDate,
+        vnp_ExpireDate: formatVnpayDate(window.expiresAt)
       };
 
       if (bankCode) {
