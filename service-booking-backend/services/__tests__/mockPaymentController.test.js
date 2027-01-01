@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const { completeMockPayment } = await import('../../controllers/mockPaymentController.js');
+const { default: Booking } = await import('../../models/Booking.js');
+const { default: ProviderPaymentEvent } = await import('../../models/ProviderPaymentEvent.js');
 
 const makeRes = () => ({
   statusCode: 200,
@@ -57,8 +59,13 @@ test('invalid requests are rejected with 400 before any database access', async 
   }
 });
 
-test('the card step validates the form without touching the database', async () => {
+test('the card step validates the form before looking up the order', async (t) => {
   process.env.PAYMENT_PROVIDER = 'mock';
+  // A valid form reads the order to check its expiry.
+  const findOne = t.mock.method(ProviderPaymentEvent, 'findOne', async () => ({ status: 'initiated', createdAt: new Date() }));
+  t.mock.method(Booking, 'findById', () => ({
+    select: () => ({ lean: async () => ({ returnDate: new Date(Date.now() + 60 * 60 * 1000) }) }),
+  }));
   try {
     const ok = await call({ orderId: 'a_1', step: 'card', card: goodCard });
     assert.equal(ok.statusCode, 200);
@@ -71,6 +78,7 @@ test('the card step validates the form without touching the database', async () 
     const real = await call({ orderId: 'a_1', step: 'card', card: { ...goodCard, number: '4111111111111111' } });
     assert.equal(real.statusCode, 400);
     assert.equal(real.body.code, 'unsupported_card');
+    assert.equal(findOne.mock.callCount(), 1);
   } finally {
     delete process.env.PAYMENT_PROVIDER;
   }

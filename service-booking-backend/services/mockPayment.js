@@ -1,4 +1,4 @@
-import { formatVnpayDate } from './payment/vnpayTime.js';
+import { formatVnpayDate, PAYMENT_LINK_TTL_MS } from './payment/vnpayTime.js';
 
 // Simulated payment gateway for environments where the real VNPay sandbox is unavailable.
 // Enabled only with PAYMENT_PROVIDER=mock. It re-uses the same callback processing as VNPay
@@ -92,6 +92,19 @@ export const buildMockPaymentUrl = ({ clientUrl, bookingId, orderId, amount }) =
     amount: String(amount),
   });
   return `${base}/payment/mock?${params.toString()}`;
+};
+
+// D3b.6: a mock order expires 15 minutes after it was created and never later than the return time.
+// Both values are stored server-side and do not change, so the expiry is fixed when the order is created.
+// Orders already confirmed or settled are not affected. Real VNPay callbacks never use this check.
+export const isMockOrderExpired = ({ event, returnDate, now = new Date() }) => {
+  if (!['initiated', 'failed'].includes(event.status)) return false;
+  const expiresAt = Math.min(
+    new Date(event.createdAt ?? NaN).getTime() + PAYMENT_LINK_TTL_MS,
+    returnDate?.getTime() ?? Infinity
+  );
+  // A missing creation time gives NaN, which counts as expired.
+  return !(now.getTime() < expiresAt);
 };
 
 // Builds the callback the real gateway would send. The amount always comes from the stored
