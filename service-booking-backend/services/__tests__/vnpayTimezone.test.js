@@ -5,6 +5,7 @@ import querystring from 'qs';
 import Booking from '../../models/Booking.js';
 import BookingPaymentRecord from '../../models/BookingPaymentRecord.js';
 import ProviderPaymentEvent from '../../models/ProviderPaymentEvent.js';
+import RefundPolicy from '../../models/RefundPolicy.js';
 
 process.env.PAYMENT_PROVIDER = 'vnpay';
 process.env.VNP_TMN_CODE ||= 'TESTCODE';
@@ -69,6 +70,7 @@ test('Full, Hold and Balance checkout all send the Vietnam time', async (t) => {
     lean: async () => [{ component: 'rental', type: 'payment', status: 'completed', amount: 500000 }]
   }));
   t.mock.method(ProviderPaymentEvent, 'create', async (data) => data);
+  t.mock.method(RefundPolicy, 'findOne', () => ({ lean: async () => null }));
 
   for (const zone of ZONES) {
     process.env.TZ = zone;

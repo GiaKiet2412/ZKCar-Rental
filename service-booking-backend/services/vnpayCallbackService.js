@@ -55,8 +55,11 @@ export const registerVnpayOrder = async ({ booking, orderId, amount, allocation,
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Invalid VNPay amount');
   // Cách chia tiền được chốt ngay lúc tạo lệnh; thiếu thì suy ra theo quy tắc hai cách thanh toán hiện có.
   const resolved = validateAllocation(booking, amount, allocation || inferAllocationFromAmount(booking, amount));
+  // Khoản balance không bao giờ đặt điều khoản cho đơn nên không lưu.
+  const refundPolicySnapshot = purpose === 'balance' ? undefined : await getRefundPolicySnapshot();
   return ProviderPaymentEvent.create({
-    provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated', allocation: resolved, purpose
+    provider: PROVIDER, booking: booking._id, orderId, amount, status: 'initiated', allocation: resolved, purpose,
+    refundPolicySnapshot
   });
 };
 
@@ -134,7 +137,7 @@ const runSettlementSideEffects = async (bookingId) => {
 
 // Chốt một giao dịch đã lưu ở trạng thái 'received' vào đơn. Callback và phục hồi dùng chung hàm này.
 // recovery: { by, reason } khi Admin phục hồi; nhật ký được ghi cùng transaction.
-const applySettlement = async ({ eventId, refundPolicy, recovery, session }) => {
+const applySettlement = async ({ eventId, fallbackPolicy, session }) => {
   const currentEvent = await ProviderPaymentEvent.findById(eventId).session(session);
   if (!currentEvent) throw new Error('Persisted VNPay payment event disappeared');
   // Mọi giá trị lấy từ dữ liệu callback đã lưu, nên phục hồi không cần request gốc.
@@ -235,12 +238,13 @@ const applySettlement = async ({ eventId, refundPolicy, recovery, session }) => 
   current.vnpayOrderId = orderId;
   current.vnpayTransactionNo = transactionNo;
   current.vnpayBankCode = bankCode;
-  // Phục hồi muộn vẫn ghi đúng lúc khách trả, không kéo dài thời gian hủy miễn phí.
-  current.paidAt = (recovery && currentEvent.providerPaidAt) || new Date();
+  // Ghi đúng lúc khách trả theo cổng (dù chốt muộn), không kéo dài thời gian hủy miễn phí.
+  // providerPaidAt là lúc nhận callback đầu tiên nếu payDate thiếu hoặc sai.
+  current.paidAt = currentEvent.providerPaidAt || new Date();
   // Đơn chưa từng thu tiền nên sổ thu chi của nó đầy đủ kể từ lần chốt này.
   current.ledgerVersion = 1;
   // Chỉ lưu một lần: điều khoản của đơn không đổi theo các khoản thanh toán sau.
-  if (!current.refundPolicySnapshot) current.refundPolicySnapshot = refundPolicy;
+  if (!current.refundPolicySnapshot) current.refundPolicySnapshot = currentEvent.refundPolicySnapshot || fallbackPolicy;
   await current.save({ session });
   await redeemCouponForBooking({ bookingId, session });
 
@@ -259,13 +263,17 @@ const addAttempt = (eventId, attempt, session) => ProviderPaymentEvent.updateOne
 
 const settleReceivedEvent = async (eventId, recovery) => {
   try {
-    const refundPolicy = await getRefundPolicySnapshot();
+    // Chỉ lệnh checkout tạo trước D3b.7 (không có bản lưu) mới đọc chính sách đang áp dụng.
+    const order = await ProviderPaymentEvent.findById(eventId).select('purpose refundPolicySnapshot').lean();
+    const fallbackPolicy = order?.purpose === 'balance' || order?.refundPolicySnapshot
+      ? undefined
+      : await getRefundPolicySnapshot();
     return await runCouponTransaction(async (session) => {
       if (recovery) {
         const stored = await ProviderPaymentEvent.findById(eventId).select('status').session(session).lean();
         if (stored.status !== 'received') return { outcome: stored.status, newlySettled: false, alreadyProcessed: true };
       }
-      const result = await applySettlement({ eventId, refundPolicy, recovery, session });
+      const result = await applySettlement({ eventId, fallbackPolicy, session });
       if (recovery) {
         await addAttempt(eventId, {
           source: 'admin', ...recovery,
