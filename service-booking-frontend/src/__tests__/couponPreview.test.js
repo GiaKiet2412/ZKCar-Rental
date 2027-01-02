@@ -64,13 +64,13 @@ const expectConfirmation = (discount, total) => {
   expect(screen.getByText('Tổng cộng tiền thuê:').parentElement.textContent).toContain(vnd(total));
 };
 
+// /validate được mock: các ca này chỉ kiểm tra việc giới hạn và hiển thị số API trả về.
+// Công thức percent / maxDiscountAmount được test ở backend (publicDiscountValidation, createBookingCoupon).
 test.each([
-  ['fixed below the total', 100000, 100000],
-  ['fixed equal to the total', GROSS, GROSS],
-  ['fixed above the total', 2000000, GROSS],
-  ['percent without a max (10% of rent)', 80000, 80000],
-  ['percent limited by maxDiscountAmount', 30000, 30000]
-])('%s: pricing card and confirmation agree', async (_name, raw, expected) => {
+  ['below the total', 100000, 100000],
+  ['equal to the total', GROSS, GROSS],
+  ['above the total', 2000000, GROSS]
+])('API discount %s: pricing card and confirmation agree', async (_name, raw, expected) => {
   rawAmounts = [raw];
   await openPage();
   await applyCoupon();
@@ -79,6 +79,8 @@ test.each([
   await goToConfirmation();
   expectConfirmation(expected, GROSS - expected);
 });
+
+const validateCalls = () => API.post.mock.calls.filter(([url]) => url === '/api/discounts/validate');
 
 test('without a coupon the total is unchanged and no discount is shown', async () => {
   await openPage();
@@ -128,7 +130,10 @@ test.each([
   await openPage();
   await applyCoupon();
   expect(screen.getByText(`- ${vnd(chosen)}`)).toBeInTheDocument();
+  expect(validateCalls()).toHaveLength(1);
   await goToConfirmation();
+  // Số "latest" chỉ đến từ lần gọi thứ hai, tức lần kiểm tra ngay trước khi navigate.
+  expect(validateCalls()).toHaveLength(2);
   expectConfirmation(expected, GROSS - expected);
 });
 
