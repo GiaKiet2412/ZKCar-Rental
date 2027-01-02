@@ -4,6 +4,7 @@ import Discount from '../models/Discount.js';
 import { persistBookingWithCoupon, releaseCouponForBooking } from '../services/couponReservationService.js';
 import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
+import { getCouponValueError } from '../services/coupon/couponRules.js';
 import emailService from '../services/emailService.js';
 import { attachCollectionDue } from '../services/payment/handoverGate.js';
 import { BookingUnderReviewError, sendUnderReview } from '../middleware/blockWhenUnderReview.js';
@@ -138,6 +139,14 @@ export const createBooking = async (req, res) => {
         return res.status(400).json({ 
           success: false,
           message: 'Mã giảm giá không tồn tại hoặc đã bị vô hiệu hóa' 
+        });
+      }
+
+      // Coupon cũ trong database có thể sai dữ liệu. validateSync bắt thêm giá trị không ép được sang số.
+      if (getCouponValueError(discount) || discount.validateSync(['discountValue', 'maxDiscountAmount'])) {
+        return res.status(400).json({
+          success: false,
+          message: 'Mã giảm giá có cấu hình không hợp lệ'
         });
       }
 

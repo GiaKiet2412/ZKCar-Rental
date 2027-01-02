@@ -52,7 +52,7 @@ test('createBooking keeps the coupon discount within the booking total (MongoDB 
   };
 
   // Đi qua đúng chuỗi của route: server tính lại giá rồi mới tạo đơn. Có cả bảo hiểm, VAT và phí giao xe.
-  const book = async (discountCode) => {
+  const submit = async (discountCode) => {
     const pickup = Date.now() + 30 * 24 * HOUR;
     const req = {
       body: {
@@ -64,6 +64,11 @@ test('createBooking keeps the coupon discount within the booking total (MongoDB 
     };
     const res = makeRes();
     await enforceServerQuote(req, res, () => createBooking(req, res));
+    return res;
+  };
+
+  const book = async (discountCode) => {
+    const res = await submit(discountCode);
     assert.equal(res.statusCode, 201, JSON.stringify(res.body));
     const { originalAmount, insuranceFee, deliveryFee, VAT } = res.body.booking;
     const stored = await Booking.findById(res.body.booking._id);
@@ -89,10 +94,8 @@ test('createBooking keeps the coupon discount within the booking total (MongoDB 
     ['normal percent of rent', { discountType: 'percent', discountValue: 10 }, Math.round(rent * 0.1)],
     ['percent limited by maxDiscountAmount', { discountType: 'percent', discountValue: 50, maxDiscountAmount: 30000 }, 30000],
     ['percent 100 stays based on rent', { discountType: 'percent', discountValue: 100 }, rent],
-    ['percent above 100 without a max', { discountType: 'percent', discountValue: 1000 }, total],
-    ['maxDiscountAmount above total', { discountType: 'percent', discountValue: 1000, maxDiscountAmount: total * 5 }, total],
-    ['negative fixed amount', { discountType: 'amount', discountValue: -50000 }, 0],
-    ['negative percent', { discountType: 'percent', discountValue: -10 }, 0]
+    ['percent with maxDiscountAmount above total', { discountType: 'percent', discountValue: 100, maxDiscountAmount: total * 5 }, rent],
+    ['zero percent', { discountType: 'percent', discountValue: 0 }, 0]
   ];
 
   for (const [name, fields, expected] of cases) {
@@ -104,6 +107,39 @@ test('createBooking keeps the coupon discount within the booking total (MongoDB 
       assert.ok(stored.finalAmount >= 0);
       assert.equal(res.body.discountApplied.amount, expected);
       assert.equal((await Discount.findById(coupon._id)).quantity, 4);
+    });
+  }
+
+  // Ghi thẳng vào collection để giả lập dữ liệu cũ, bỏ qua validation của Admin.
+  const legacyCases = [
+    ['negative fixed amount', { discountType: 'amount', discountValue: -50000 }],
+    ['negative percent', { discountType: 'percent', discountValue: -10 }],
+    ['percent above 100', { discountType: 'percent', discountValue: 101 }],
+    ['negative maxDiscountAmount', { discountType: 'percent', discountValue: 10, maxDiscountAmount: -1 }],
+    ['non-numeric discountValue', { discountType: 'amount', discountValue: 'abc' }],
+    ['non-numeric maxDiscountAmount', { discountType: 'percent', discountValue: 10, maxDiscountAmount: 'abc' }],
+    ['missing discountValue', { discountType: 'amount' }],
+    ['unknown discountType', { discountType: 'other', discountValue: 10 }]
+  ];
+
+  for (const [name, fields] of legacyCases) {
+    await t.test(`legacy coupon rejected: ${name}`, async () => {
+      const _id = new mongoose.Types.ObjectId();
+      const code = `E2-${_id}`.toUpperCase();
+      discountIds.push(_id);
+      await Discount.collection.insertOne({
+        _id, code, quantity: 5, isActive: true, minOrderAmount: 0,
+        validFrom: new Date(Date.now() - HOUR), validTo: new Date(Date.now() + HOUR), ...fields
+      });
+      const bookingsBefore = await Booking.countDocuments({ vehicle: vehicleId });
+
+      const res = await submit(code);
+
+      assert.equal(res.statusCode, 400, JSON.stringify(res.body));
+      assert.equal(res.body.success, false);
+      assert.equal(await Booking.countDocuments({ vehicle: vehicleId }), bookingsBefore);
+      assert.equal(await CouponReservation.countDocuments({ discount: _id }), 0);
+      assert.equal((await Discount.collection.findOne({ _id })).quantity, 5);
     });
   }
 });

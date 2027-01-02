@@ -1,5 +1,6 @@
 import Discount from '../models/Discount.js';
 import Booking from '../models/Booking.js';
+import { getCouponValueError } from '../services/coupon/couponRules.js';
 
 // Lấy tất cả mã giảm giá (cho admin)
 export const getAllDiscounts = async (req, res) => {
@@ -238,6 +239,10 @@ export const validateDiscount = async (req, res) => {
 export const createDiscount = async (req, res) => {
   try {
     const discount = new Discount(req.body);
+    const valueError = getCouponValueError(discount);
+    if (valueError) {
+      return res.status(400).json({ message: valueError });
+    }
     await discount.save();
     res.status(201).json({ 
       message: 'Tạo mã giảm giá thành công', 
@@ -248,6 +253,9 @@ export const createDiscount = async (req, res) => {
     if (err.code === 11000) {
       return res.status(400).json({ message: 'Mã giảm giá đã tồn tại' });
     }
+    if (err.name === 'ValidationError') {
+      return res.status(400).json({ message: 'Dữ liệu mã giảm giá không hợp lệ' });
+    }
     res.status(500).json({ message: 'Lỗi khi tạo mã giảm giá' });
   }
 };
@@ -256,15 +264,19 @@ export const createDiscount = async (req, res) => {
 export const updateDiscount = async (req, res) => {
   try {
     const { id } = req.params;
-    const discount = await Discount.findByIdAndUpdate(
-      id, 
-      req.body, 
-      { new: true, runValidators: true }
-    );
+    const discount = await Discount.findById(id);
     
     if (!discount) {
       return res.status(404).json({ message: 'Không tìm thấy mã giảm giá' });
     }
+    
+    // Kiểm tra trên coupon sau khi gộp: update một phần (chỉ đổi type hoặc value) vẫn phải hợp lệ.
+    discount.set(req.body);
+    const valueError = getCouponValueError(discount);
+    if (valueError) {
+      return res.status(400).json({ message: valueError });
+    }
+    await discount.save();
     
     res.json({ 
       message: 'Cập nhật mã giảm giá thành công', 
@@ -272,6 +284,9 @@ export const updateDiscount = async (req, res) => {
     });
   } catch (err) {
     console.error('Error updating discount:', err);
+    if (err.name === 'ValidationError') {
+      return res.status(400).json({ message: 'Dữ liệu mã giảm giá không hợp lệ' });
+    }
     res.status(500).json({ message: 'Lỗi khi cập nhật mã giảm giá' });
   }
 };
