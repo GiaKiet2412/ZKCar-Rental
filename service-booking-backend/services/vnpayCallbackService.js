@@ -197,6 +197,17 @@ const applySettlement = async ({ eventId, fallbackPolicy, session }) => {
     return { outcome: 'reconciliation_required', newlySettled: false };
   }
 
+  // Lệnh tạo trước đây (ví dụ giữ chỗ 500.000đ cho đơn có tiền thuê thấp hơn) trả nhiều hơn tiền thuê:
+  // không tính vào đơn, không cắt bớt; ghi đủ số tiền đã nhận và chuyển đối soát.
+  if (getEventAllocation(current, currentEvent).rental > current.finalAmount) {
+    currentEvent.status = 'reconciliation_required';
+    currentEvent.reconciliationReason = 'payment_exceeds_rental';
+    await currentEvent.save({ session });
+    await recordOnlinePayment({ booking: current, event: currentEvent, reason: 'payment_exceeds_rental', session });
+    await markNeedsReview(bookingId, 'payment_exceeds_rental', session);
+    return { outcome: 'reconciliation_required', newlySettled: false };
+  }
+
   // Chuyến đã qua thì không tự xác nhận đơn, giữ tiền để Admin đối soát.
   if (hasRentalEnded(current)) {
     currentEvent.status = 'reconciliation_required';

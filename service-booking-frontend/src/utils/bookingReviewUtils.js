@@ -7,6 +7,8 @@ const REVIEW_REASON_TEXT = {
     "Đơn này đã được thanh toán bằng một giao dịch khác, nhưng khách lại trả thêm một khoản nữa. Cần kiểm tra và hoàn khoản trả thừa.",
   booking_not_payable:
     "Tiền về khi đơn đã hủy hoặc không còn khả năng thanh toán. Cần hoàn tiền cho khách.",
+  payment_exceeds_rental:
+    "Khách trả nhiều hơn tiền thuê của đơn (lệnh thanh toán cũ). Khoản này chưa được tính vào đơn, cần hoàn tiền cho khách.",
   coupon_reservation_released:
     "Tiền về sau khi mã giảm giá của đơn đã được giải phóng. Cần kiểm tra và hoàn tiền cho khách.",
 };

@@ -45,7 +45,7 @@ test('two overlapping bookings paid at the same moment (MongoDB Replica Set)', {
       const booking = await Booking.create({
         vehicle: vehicle._id,
         pickupDate: new Date(start + offset * HOUR), returnDate: new Date(start + (offset + 24) * HOUR),
-        originalAmount: 100000, finalAmount: 90000
+        originalAmount: 2000000, finalAmount: 2000000
       });
       ids.bookings.push(booking._id);
       const orderId = `${booking._id}_HOLD`;

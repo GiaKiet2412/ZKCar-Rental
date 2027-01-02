@@ -108,7 +108,7 @@ test('settlement records the amount that was actually paid (MongoDB Replica Set)
   });
 
   await t.test('a failure callback after a successful payment keeps the booking paid', async () => {
-    const booking = await makeBooking();
+    const booking = await makeBooking({ originalAmount: 2000000, finalAmount: 2000000 });
     const order = await registerOrder(booking, 'HOLD', booking.holdFee);
     await pay(booking, order, booking.holdFee, 'PAID-TX');
 

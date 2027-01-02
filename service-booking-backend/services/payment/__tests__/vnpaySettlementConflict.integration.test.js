@@ -34,7 +34,7 @@ test('settlement re-checks vehicle availability (MongoDB Replica Set)', { skip: 
   const makeBooking = async ({ vehicle, startHours, endHours, paid = false }) => {
     const booking = await Booking.create({
       vehicle, pickupDate: new Date(base + startHours * HOUR), returnDate: new Date(base + endHours * HOUR),
-      originalAmount: 100000, finalAmount: 90000,
+      originalAmount: 2000000, finalAmount: 2000000,
       status: paid ? 'confirmed' : 'pending', paymentStatus: paid ? 'paid' : 'pending'
     });
     ids.bookings.push(booking._id);
