@@ -262,7 +262,8 @@ const VehicleDetail = () => {
         totalRounded: applied.totalRounded,
         selectedInsurance,
         selfReturn,
-        holdFee,
+        // Giữ chỗ được trừ vào tiền thuê nên không vượt tiền thuê.
+        holdFee: Math.min(holdFee, applied.totalRounded),
         depositAmount: totalDeposit
       }
     });
@@ -368,7 +369,7 @@ const VehicleDetail = () => {
           deliveryFee={deliveryFee}
           VATRounded={VATRounded}
           totalRounded={totalRounded}
-          holdFee={holdFee}
+          holdFee={Math.min(holdFee, totalRounded)}
           totalDeposit={totalDeposit}
           selectedDiscount={selectedDiscount}
           discountAmount={discountAmount}
