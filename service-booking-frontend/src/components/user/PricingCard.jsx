@@ -34,6 +34,7 @@ const PricingCard = ({
   holdFee,
   totalDeposit,
   selectedDiscount,
+  discountAmount,
   onDiscountClick,
   isCreatingBooking,
   onConfirm
@@ -214,7 +215,7 @@ const PricingCard = ({
                     </p>
                   )}
                   <p className="text-sm font-medium text-green-600 mt-1">
-                    - {formatCurrencyVN(selectedDiscount.discountAmount || 0)}
+                    - {formatCurrencyVN(discountAmount)}
                   </p>
                 </div>
                 <button

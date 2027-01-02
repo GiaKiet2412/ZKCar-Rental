@@ -9,6 +9,7 @@ import DiscountModal from "../../components/user/DiscountModal";
 import DeliveryLocationModal from "../../components/user/DeliveryLocationModal";
 import ImageGallery from "../../components/user/ImageGallery";
 import PricingCard from "../../components/user/PricingCard";
+import { getPreviewAmounts } from "../../utils/couponPreviewUtils";
 import TimeSelectionModal from "../../components/user/TimeSelectionModal";
 
 const VehicleDetail = () => {
@@ -118,9 +119,16 @@ const VehicleDetail = () => {
   const price12h = roundTo((vehicle?.pricePerHour || 0) * 12 * (1 - 0.4667), 1000);
   const price24h = roundTo((vehicle?.pricePerHour || 0) * 24 * (1 - 0.6667), 1000);
   
-  const discountAmount = selectedDiscount?.discountAmount || 0;
   const VATRounded = Math.round(VAT);
-  const totalRounded = Math.round(rentFeeRounded + insuranceFee + VATRounded + deliveryFee - discountAmount);
+  // selectedDiscount giữ số giảm thô từ API; giới hạn tính lại mỗi lần render theo phí hiện tại.
+  const amountsFor = (discount) => getPreviewAmounts({
+    rentFee: rentFeeRounded,
+    insuranceFee,
+    VAT: VATRounded,
+    deliveryFee,
+    discountAmount: discount?.discountAmount
+  });
+  const { discountAmount, totalRounded } = amountsFor(selectedDiscount);
   const rangeDisplay = formatBookingRange(pickup, ret, { slash: true });
 
   // CRITICAL: Auto-revalidate discount khi giá thay đổi
@@ -209,6 +217,8 @@ const VehicleDetail = () => {
     }
 
     // 2. Final discount validation (nếu có mã)
+    // State chỉ cập nhật ở lần render sau, nên giữ kết quả mới nhất trong biến để truyền sang trang xác nhận.
+    let appliedDiscount = selectedDiscount;
     if (selectedDiscount) {
       try {
         const discountRes = await API.post("/api/discounts/validate", {
@@ -224,10 +234,8 @@ const VehicleDetail = () => {
           return;
         }
 
-        // Cập nhật lại discountAmount để đảm bảo chính xác
-        if (discountRes.data.discount.discountAmount !== selectedDiscount.discountAmount) {
-          setSelectedDiscount(discountRes.data.discount);
-        }
+        appliedDiscount = discountRes.data.discount;
+        setSelectedDiscount(appliedDiscount);
       } catch (err) {
         console.error('Final discount validation failed:', err);
         alert('Không thể xác thực mã giảm giá. Vui lòng thử lại.');
@@ -237,6 +245,7 @@ const VehicleDetail = () => {
     }
 
     // 3. Navigate to confirmation
+    const applied = amountsFor(appliedDiscount);
     navigate('/booking/confirm', {
       state: {
         vehicle,
@@ -248,9 +257,9 @@ const VehicleDetail = () => {
         insuranceFee,
         deliveryFee,
         VATRounded,
-        discountAmount: selectedDiscount?.discountAmount || 0,
-        discountCode: selectedDiscount?.code || null,
-        totalRounded,
+        discountAmount: applied.discountAmount,
+        discountCode: appliedDiscount?.code || null,
+        totalRounded: applied.totalRounded,
         selectedInsurance,
         selfReturn,
         holdFee,
@@ -362,6 +371,7 @@ const VehicleDetail = () => {
           holdFee={holdFee}
           totalDeposit={totalDeposit}
           selectedDiscount={selectedDiscount}
+          discountAmount={discountAmount}
           onDiscountClick={() => setShowDiscountModal(true)}
           isCreatingBooking={false}
           onConfirm={handleGoToConfirmation}
