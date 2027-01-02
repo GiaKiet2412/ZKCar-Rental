@@ -4,6 +4,7 @@ import Discount from '../models/Discount.js';
 import { persistBookingWithCoupon, releaseCouponForBooking } from '../services/couponReservationService.js';
 import User from '../models/User.js';
 import Vehicle from '../models/Vehicle.js';
+import { getCouponValueError } from '../services/coupon/couponRules.js';
 import emailService from '../services/emailService.js';
 import { attachCollectionDue } from '../services/payment/handoverGate.js';
 import { BookingUnderReviewError, sendUnderReview } from '../middleware/blockWhenUnderReview.js';
@@ -141,6 +142,14 @@ export const createBooking = async (req, res) => {
         });
       }
 
+      // Coupon cũ trong database có thể sai dữ liệu. validateSync bắt thêm giá trị không ép được sang số.
+      if (getCouponValueError(discount) || discount.validateSync(['discountValue', 'maxDiscountAmount'])) {
+        return res.status(400).json({
+          success: false,
+          message: 'Mã giảm giá có cấu hình không hợp lệ'
+        });
+      }
+
       const now = new Date();
 
       // 1. Validate thời gian hiệu lực
@@ -265,7 +274,11 @@ export const createBooking = async (req, res) => {
         finalDiscountAmount = discount.discountValue;
       }
 
-      finalDiscountAmount = Math.round(finalDiscountAmount);
+      // Số tiền giảm nằm trong khoảng [0, tổng tiền trước giảm] để finalAmount không bao giờ âm.
+      const amountBeforeDiscount = Math.round(
+        originalAmount + (insuranceFee || 0) + (deliveryFee || 0) + (VAT || 0)
+      );
+      finalDiscountAmount = Math.max(0, Math.min(Math.round(finalDiscountAmount), amountBeforeDiscount));
 
       discountInfo = {
         code: discount.code,
