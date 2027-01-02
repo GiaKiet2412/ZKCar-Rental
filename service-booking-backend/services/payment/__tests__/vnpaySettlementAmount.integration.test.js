@@ -74,7 +74,8 @@ test('settlement records the amount that was actually paid (MongoDB Replica Set)
   });
 
   await t.test('paying the full order after a hold order was created records a full (rental) payment', async () => {
-    const booking = await makeBooking();
+    // Tiền thuê lớn hơn phí giữ chỗ để lệnh giữ chỗ và lệnh trả đủ khác nhau.
+    const booking = await makeBooking({ originalAmount: 2000000, finalAmount: 2000000 });
     await registerOrder(booking, 'HOLD', booking.holdFee, computePaymentAllocation(booking, 'hold'));
     const fullOrder = await registerOrder(booking, 'FULL', booking.finalAmount, computePaymentAllocation(booking, 'full'));
     // Đơn tạo trước thay đổi này: lệnh "giữ chỗ" tạo sau cùng đã ghi đè các trường tiền của đơn

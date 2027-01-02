@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { getHoldAmount } from '../services/payment/holdAmount.js';
 
 const bookingSchema = new mongoose.Schema({
   vehicle: {
@@ -176,6 +177,14 @@ bookingSchema.pre('save', function(next) {
   }
   
   next();
+});
+
+// API trả về số giữ chỗ thực thu để frontend hiển thị và gửi đúng. Giá trị lưu trong database không đổi.
+bookingSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    if (Number.isFinite(ret.holdFee) && Number.isFinite(ret.finalAmount)) ret.holdFee = getHoldAmount(ret);
+    return ret;
+  }
 });
 
 bookingSchema.index({ user: 1, createdAt: -1 });

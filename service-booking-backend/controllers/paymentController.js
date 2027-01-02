@@ -88,9 +88,11 @@ export const createPaymentUrl = async (req, res) => {
     // The payable amount comes from the stored booking, never from the client.
     const normalizedPaymentType = paymentType === 'full' ? 'full' : 'hold';
     // "Trả đủ" chỉ gồm tiền thuê; tiền thế chấp là khoản riêng, thu khi nhận xe.
-    const numericAmount = normalizedPaymentType === 'full'
-      ? booking.finalAmount
-      : booking.holdFee;
+    if (booking.finalAmount === 0) {
+      return res.status(400).json({ success: false, message: 'Đơn 0đ chưa hỗ trợ thanh toán trực tuyến. Vui lòng liên hệ với chúng tôi.' });
+    }
+    const allocation = computePaymentAllocation(booking, normalizedPaymentType);
+    const numericAmount = allocation.rental;
     if (!Number.isSafeInteger(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({ success: false, message: 'Số tiền thanh toán không hợp lệ' });
     }
@@ -105,10 +107,7 @@ export const createPaymentUrl = async (req, res) => {
 
     // Chưa ghi gì lên Booking: các trường tiền chỉ được cập nhật khi thanh toán thành công (xem vnpayCallbackService).
     // Lệnh thanh toán và cách chia tiền được lưu trong ProviderPaymentEvent.
-    await registerVnpayOrder({
-      booking, orderId, amount: numericAmount,
-      allocation: computePaymentAllocation(booking, normalizedPaymentType)
-    });
+    await registerVnpayOrder({ booking, orderId, amount: numericAmount, allocation });
 
     return res.json({ success: true, paymentUrl, orderId });
   } catch (error) {

@@ -1,5 +1,6 @@
 import BookingPaymentRecord, { LEDGER_COMPONENTS } from '../../models/BookingPaymentRecord.js';
 import { findUnappliedEventIds, splitLedger } from '../booking/unappliedMoney.js';
+import { getHoldAmount } from './holdAmount.js';
 
 // Cách chia tiền của một lệnh thanh toán online lúc đặt xe. Chỉ có hai cách thanh toán:
 //  - hold: chỉ trả phí giữ chỗ (tính vào tiền thuê); phần thuê còn lại trả khi nhận xe.
@@ -9,7 +10,7 @@ import { findUnappliedEventIds, splitLedger } from '../booking/unappliedMoney.js
 export const computePaymentAllocation = (booking, paymentType) => (
   paymentType === 'full'
     ? { rental: booking.finalAmount, deposit: 0 }
-    : { rental: booking.holdFee, deposit: 0 }
+    : { rental: getHoldAmount(booking), deposit: 0 }
 );
 
 // Dùng cho lệnh thanh toán tạo trước khi có sổ (không lưu allocation): suy ra theo đúng quy tắc cũ,
