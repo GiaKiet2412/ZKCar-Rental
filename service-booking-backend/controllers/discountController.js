@@ -2,6 +2,10 @@ import Discount from '../models/Discount.js';
 import Booking from '../models/Booking.js';
 import { getCouponValueError } from '../services/coupon/couponRules.js';
 
+// Coupon cũ trong database có thể sai dữ liệu. validateSync bắt thêm giá trị không ép được sang số.
+const hasInvalidValues = (discount) =>
+  Boolean(getCouponValueError(discount) || discount.validateSync(['discountValue', 'maxDiscountAmount']));
+
 // Lấy tất cả mã giảm giá (cho admin)
 export const getAllDiscounts = async (req, res) => {
   try {
@@ -25,6 +29,8 @@ export const getAvailableDiscounts = async (req, res) => {
       validTo: { $gte: now },
       quantity: { $gt: 0 }
     }).sort({ discountValue: -1 });
+
+    discounts = discounts.filter(d => !hasInvalidValues(d));
 
     // CRITICAL: Nếu KHÔNG có user (guest), loại bỏ mã có điều kiện đặc biệt
     if (!userId) {
@@ -92,6 +98,13 @@ export const validateDiscount = async (req, res) => {
       return res.status(404).json({ 
         valid: false, 
         message: 'Mã giảm giá không tồn tại hoặc đã hết hạn' 
+      });
+    }
+
+    if (hasInvalidValues(discount)) {
+      return res.status(400).json({
+        valid: false,
+        message: 'Mã giảm giá có cấu hình không hợp lệ'
       });
     }
 
